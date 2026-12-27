@@ -26,6 +26,10 @@ choice!(
     Hide { Never, Covered, Always }
 );
 choice!(
+    /// When a band of glass runs behind the whole bar, so the wallpaper does not show between its islands.
+    Underlay { Never, Maximised, Always }
+);
+choice!(
     /// Which limit of an account stands for all of them.
     Number { Fullest, Session, Week }
 );
@@ -193,6 +197,8 @@ pub struct Bar {
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// Only while the bar never hides.
+    pub underlay: Underlay,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -346,6 +352,7 @@ impl Default for Bar {
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
+            underlay: Underlay::Never,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
@@ -537,6 +544,27 @@ mod tests {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
+    }
+    #[test]
+    fn the_band_behind_the_bar_is_off_unless_asked_for() {
+        assert_eq!(Config::default().bar.underlay, Underlay::Never);
+        let c = Config::parse(
+            "[bar]
+underlay = \"maximised\"
+",
+        );
+        assert_eq!(c.bar.underlay, Underlay::Maximised);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        assert_eq!(
+            Config::parse(
+                "[bar]
+underlay = \"sometimes\"
+"
+            )
+            .bar
+            .underlay,
+            Underlay::Never
+        );
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {

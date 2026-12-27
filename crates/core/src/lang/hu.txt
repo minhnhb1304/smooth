@@ -552,3 +552,6 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Glass behind the bar = Üveg a sáv mögött
+Hides the wallpaper behind it = Eltakarja a háttérképet mögötte
+When maximised = Teljes méretnél

@@ -553,3 +553,6 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Glass behind the bar = 바 뒤의 유리
+Hides the wallpaper behind it = 뒤의 배경 화면을 가립니다
+When maximised = 최대화할 때

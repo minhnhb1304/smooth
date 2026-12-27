@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Glass behind the bar = 列後方的玻璃
+Hides the wallpaper behind it = 遮住後方的桌布
+When maximised = 最大化時

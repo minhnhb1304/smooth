@@ -139,6 +139,9 @@ pub struct Palette {
     pub tint: (Color, Color),
     /// The opaque fallback when Windows' transparency effects are off.
     pub solid: Color,
+    /// The glass behind the whole bar: denser than the islands and a step away from them in lightness,
+    /// so the wallpaper hardly shows through and the islands still stand out on it.
+    pub band: Color,
     pub rim: Color,
     pub good: Color,
     pub warn: Color,
@@ -168,6 +171,7 @@ impl Palette {
                 on_accent,
                 tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
                 solid: Color::from_hsl(h, 0.10, 0.09),
+                band: Color::from_hsl(h, 0.18, 0.035).alpha(0.86),
                 rim: Color::WHITE.alpha(0.16),
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
@@ -196,6 +200,7 @@ impl Palette {
                 on_accent: Color::WHITE,
                 tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
                 solid: Color::from_hsl(h, 0.16, 0.95),
+                band: Color::from_hsl(h, 0.10, 0.86).alpha(0.88),
                 rim: Color::WHITE.alpha(0.7),
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),

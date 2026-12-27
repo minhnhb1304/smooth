@@ -508,3 +508,95 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
 }
+
+/// A plain strip of glass along the edge of the screen, behind the islands. No shape, shadow or rim:
+/// it only covers the wallpaper where maximised windows end.
+pub struct Band {
+    gfx: Rc<Gfx>,
+    pub root: ContainerVisual,
+    backdrop: SpriteVisual,
+    tint: SpriteVisual,
+    /// The overlay, in physical pixels; the wallpaper is drawn as if the band were all of it.
+    overlay: (f32, f32),
+    wallpaper: Cell<bool>,
+    at: Cell<Option<Rect>>,
+    shown: Cell<bool>,
+}
+
+impl Band {
+    pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Band> {
+        let c = &gfx.compositor;
+        let root = c.CreateContainerVisual()?;
+        // An inset clip keeps the wallpaper, which is as large as the screen, inside the band.
+        root.SetClip(&c.CreateInsetClip()?)?;
+        let (backdrop, tint) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+        tint.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        root.Children()?.InsertAtTop(&backdrop)?;
+        root.Children()?.InsertAtTop(&tint)?;
+        root.SetIsVisible(false)?;
+        Ok(Band { gfx: gfx.clone(), root, backdrop, tint, overlay, wallpaper: Cell::new(false), at: Cell::new(None), shown: Cell::new(false) })
+    }
+    pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
+        let c = &self.gfx.compositor;
+        match &s.backdrop {
+            Backdrop::Live => match c.CreateHostBackdropBrush() {
+                Ok(behind) => {
+                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
+                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+                    brush.SetSourceParameter(h!("behind"), &behind)?;
+                    self.backdrop.SetBrush(&brush)?;
+                }
+                Err(_) => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
+            },
+            Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
+            Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
+        }
+        self.wallpaper.set(matches!(s.backdrop, Backdrop::Wallpaper(_)));
+        self.tint.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.band))?)?;
+        self.place_backdrop()
+    }
+    /// Where the band is, in physical pixels of its overlay.
+    pub fn place(&self, r: Rect) -> Result<()> {
+        if self.at.replace(Some(r)) == Some(r) {
+            return Ok(());
+        }
+        self.root.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+        self.root.SetSize(Vector2 { X: r.w, Y: r.h })?;
+        self.place_backdrop()
+    }
+    fn place_backdrop(&self) -> Result<()> {
+        if self.wallpaper.get() {
+            let at = self.root.Offset()?;
+            self.backdrop.SetRelativeSizeAdjustment(Vector2::default())?;
+            self.backdrop.SetOffset(Vector3 { X: -at.X, Y: -at.Y, Z: 0.0 })?;
+            self.backdrop.SetSize(Vector2 { X: self.overlay.0, Y: self.overlay.1 })?;
+        } else {
+            self.backdrop.SetOffset(Vector3::default())?;
+            self.backdrop.SetSize(Vector2::default())?;
+            self.backdrop.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        }
+        Ok(())
+    }
+    /// Fades in, so a window being maximised does not flash; goes at once, since a window being restored
+    /// already moves away from the edge.
+    pub fn show(&self, on: bool, fade: Duration) -> Result<()> {
+        if self.shown.replace(on) == on {
+            return Ok(());
+        }
+        if !on {
+            self.root.StopAnimation(h!("Opacity"))?;
+            return self.root.SetIsVisible(false);
+        }
+        self.root.SetIsVisible(true)?;
+        if fade.is_zero() {
+            return self.root.SetOpacity(1.0);
+        }
+        let c = &self.gfx.compositor;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        a.InsertKeyFrame(0.0, 0.0)?;
+        a.InsertKeyFrameWithEasingFunction(1.0, 1.0, &c.CreateCubicBezierEasingFunction(Vector2 { X: 0.2, Y: 0.0 }, Vector2 { X: 0.0, Y: 1.0 })?)?;
+        a.SetDuration(span(fade))?;
+        self.root.StartAnimation(h!("Opacity"), &a)
+    }
+}

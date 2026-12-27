@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Glass behind the bar = Cristal detrás de la barra
+Hides the wallpaper behind it = Tapa el fondo detrás
+When maximised = Al maximizar

@@ -555,3 +555,6 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Glass behind the bar = Kính phía sau thanh ứng dụng
+Hides the wallpaper behind it = Che hình nền phía sau
+When maximised = Khi phóng to
