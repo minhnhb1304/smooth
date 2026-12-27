@@ -142,8 +142,19 @@ impl Glass {
         for v in [&backdrop, &tint] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
-            body.Children()?.InsertAtTop(v)?;
         }
+        // What is behind stays a little inside the edge. Where the edge is smoothed, the tint is thinner
+        // than the backdrop, and on glass behind the bar a thread of the wallpaper would show around it.
+        let inner = c.CreateContainerVisual()?;
+        inner.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
+        let held = c.CreateRoundedRectangleGeometry()?;
+        held.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 1.5, g.py - g.h * g.ay + 1.5)"))?)?;
+        held.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 3, 0), Max(g.h - 3, 0))"))?)?;
+        held.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, g.h / 2) - 1.5, 0), Max(Min(g.r, g.h / 2) - 1.5, 0))"))?)?;
+        inner.SetClip(&c.CreateGeometricClipWithGeometry(&held)?)?;
+        inner.Children()?.InsertAtTop(&backdrop)?;
+        body.Children()?.InsertAtTop(&inner)?;
+        body.Children()?.InsertAtTop(&tint)?;
         let content = c.CreateContainerVisual()?;
         body.Children()?.InsertAtTop(&content)?;
         let above = c.CreateContainerVisual()?;
@@ -190,7 +201,8 @@ impl Glass {
         let v = self.gfx.compositor.CreateSpriteVisual()?;
         v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
         v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
-        self.backdrop.Parent()?.Children()?.InsertAbove(&v, &self.backdrop)?;
+        let inner = self.backdrop.Parent()?;
+        inner.Parent()?.Children()?.InsertAbove(&v, &inner)?;
         self.frost.replace(Some(v));
         Ok(())
     }
