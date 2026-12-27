@@ -17,12 +17,13 @@ use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
+use smooth_core::touchpad::Want;
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
 use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, keys, media, net, notify, power, taskbar, touchpad, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -201,6 +202,9 @@ pub struct App {
     reached: Vec<isize>,
     /// Screens with a maximised window, for the glass behind the bar.
     maximised: Vec<isize>,
+    /// Where the fingers are over the switcher, and how far they went before it was there.
+    pub fingers: Option<smooth_core::touchpad::Pointer>,
+    pub pending: (f32, f32),
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
@@ -312,6 +316,8 @@ impl App {
             covered: vec![],
             reached: vec![],
             maximised: vec![],
+            fingers: None,
+            pending: (0.0, 0.0),
             revealed: None,
             game: false,
             visible: true,
@@ -759,6 +765,7 @@ impl App {
                 }
             }
             Ev::Settings(what) => {
+                touchpad::look();
                 // SPI_SETDESKWALLPAPER
                 if what == 0x14 {
                     self.wallpaper();
@@ -797,6 +804,7 @@ impl App {
                 // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial {
                     taskbar::cover_again();
+                    touchpad::look_again();
                 }
                 for s in &mut self.screens {
                     s.forget_strip();
@@ -1292,6 +1300,7 @@ impl App {
             self.failed += 1;
             if self.failed == GIVE_BACK && !self.run.trial {
                 // Nothing to show, so nobody should have to do without the real one.
+                touchpad::give_back();
                 keys::stop();
                 tray::stop();
                 taskbar::give_back(Duration::ZERO);
@@ -1327,6 +1336,9 @@ impl App {
         } else {
             keys::stop();
         }
+        // A gesture goes with the shortcut for the same thing.
+        let win = on && g.win_key;
+        touchpad::want(Want { search: win, notes: win && self.st.cfg.home.notifications, switch: alt_tab });
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
@@ -2233,6 +2245,7 @@ impl App {
         self.screen_time();
         self.save();
         audio::stop_listening();
+        touchpad::give_back();
         keys::stop();
         tray::stop();
         self.screens.clear();

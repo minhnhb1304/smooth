@@ -1,6 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
+use crate::jobs::Msg;
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
@@ -12,8 +13,9 @@ use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
+use smooth_core::touchpad::Pointer;
 use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
+use smooth_platform::{audio, clipboard, keys, taskbar, touchpad, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -1087,7 +1089,13 @@ impl App {
                 }
                 self.choose(if back { -1 } else { 1 });
             }
+            Key::Swipe(back) => {
+                (self.fingers, self.pending) = (None, (0.0, 0.0));
+                self.key(Key::Switch(back));
+                touchpad::follow(self.link.post(Msg::Key));
+            }
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
+            Key::SwipeBy(dx, dy) => self.swipe_by(dx, dy),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
                 let to = self.st.switch.get(self.st.selected).copied();
@@ -1125,7 +1133,9 @@ impl App {
     fn choose(&mut self, by: isize) {
         let n = self.st.switch.len();
         if n > 0 {
-            self.st.selected = (self.st.selected as isize + by).rem_euclid(n as isize) as usize;
+            let to = self.st.selected as isize + by;
+            // Tab goes round; fingers stop at the end, so a long swipe cannot overshoot onto the first window again.
+            self.st.selected = if keys::SWIPING.load(Relaxed) { to.clamp(0, n as isize - 1) } else { to.rem_euclid(n as isize) } as usize;
             self.dirty |= topic::VIEW;
         }
     }
@@ -1144,6 +1154,7 @@ impl App {
     pub fn clear_switch(&mut self) {
         self.cancel(Tick::Switcher);
         keys::SWITCHING.store(false, Relaxed);
+        keys::SWIPING.store(false, Relaxed);
         self.st.switch.clear();
         self.switch_all.clear();
     }
@@ -1182,6 +1193,24 @@ impl App {
             }
         }
         self.filter_switcher();
+    }
+    /// The fingers move a pointer over the windows, as in the switcher of Windows. Until the switcher is there, what they do
+    /// waits.
+    fn swipe_by(&mut self, dx: f32, dy: f32) {
+        self.pending = (self.pending.0 + dx, self.pending.1 + dy);
+        if self.panel() != Some(&What::Switcher) {
+            return;
+        }
+        let Some((n, slot)) = self.front() else { return };
+        let Some(s) = self.screens[n].surface(slot) else { return };
+        let tiles: Vec<Rect> = s.page.out.spots.iter().map(|s| s.r).collect();
+        let Some(mut p) = self.fingers.or_else(|| Pointer::new(&tiles, self.st.selected)) else { return };
+        let (dx, dy) = std::mem::take(&mut self.pending);
+        if let Some(i) = p.by(&tiles, dx, dy).filter(|i| *i != self.st.selected) {
+            self.st.selected = i;
+            self.dirty |= topic::VIEW;
+        }
+        self.fingers = Some(p);
     }
     /// One row up or down.
     fn go_switcher(&mut self, dy: f32) {
