@@ -215,6 +215,10 @@ impl Pointer {
         let (top, bottom) = tiles.iter().fold((f32::MAX, f32::MIN), |(u, d), t| (u.min(t.y), d.max(t.y + t.h)));
         self.x = (self.x + dx / COLUMN * column).clamp(left, right - 0.5);
         self.y = (self.y + dy / ROW * row).clamp(top, bottom - 0.5);
+        self.over(tiles)
+    }
+    /// The window under it.
+    pub fn over(&self, tiles: &[Rect]) -> Option<usize> {
         let (x, y) = (self.x, self.y);
         // In a gap, or beside a short row: the nearest window in the row it is in, then across.
         let gap = |from: f32, to: f32, v: f32| (from - v).max(v - to).max(0.0);
@@ -355,6 +359,17 @@ mod tests {
         // However far it went over, the way back starts at once.
         assert_eq!(p.by(&t, -6.2, 0.0), Some(6));
         assert_eq!(p.by(&t, -100.0, -100.0), Some(0));
+    }
+    #[test]
+    fn the_pointer_knows_when_another_window_was_chosen() {
+        let t = grid();
+        let mut p = Pointer::new(&t, 1).unwrap();
+        assert_eq!(p.over(&t), Some(1));
+        assert_eq!(p.by(&t, 6.2, 5.2), Some(6));
+        assert_eq!(p.over(&t), Some(6), "still there with the next report");
+        // Fewer windows after typing: it is over another one than before.
+        assert_ne!(p.over(&t[..3]), Some(0));
+        assert_eq!(p.over(&[]), None);
     }
     #[test]
     fn a_short_last_row_is_reached_from_above() {

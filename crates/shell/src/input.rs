@@ -1204,7 +1204,8 @@ impl App {
         let Some((n, slot)) = self.front() else { return };
         let Some(s) = self.screens[n].surface(slot) else { return };
         let tiles: Vec<Rect> = s.page.out.spots.iter().map(|s| s.r).collect();
-        let Some(mut p) = self.fingers.or_else(|| Pointer::new(&tiles, self.st.selected)) else { return };
+        // The keyboard or the mouse may have chosen another window in the meantime. Then the fingers go on from there.
+        let Some(mut p) = self.fingers.filter(|p| p.over(&tiles) == Some(self.st.selected)).or_else(|| Pointer::new(&tiles, self.st.selected)) else { return };
         let (dx, dy) = std::mem::take(&mut self.pending);
         if let Some(i) = p.by(&tiles, dx, dy).filter(|i| *i != self.st.selected) {
             self.st.selected = i;
