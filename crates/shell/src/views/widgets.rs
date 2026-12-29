@@ -8,7 +8,7 @@ use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
-use smooth_platform::wins::Win;
+use smooth_platform::wins::{Snap, Win};
 
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
@@ -21,7 +21,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
-            let n = st.windows_on(id, ctx.monitor).len().max(1);
+            let n = (st.windows_on(id, ctx.monitor).len() + st.snaps_on(id, ctx.monitor).len()).max(1);
             let cols = n.min(4) as f32;
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
@@ -474,16 +474,47 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
-    let rows = list.len().div_ceil(4).max(1);
+    let snaps = st.snaps_on(id, ui.ctx.monitor);
+    let rows = (list.len() + snaps.len()).div_ceil(4).max(1);
     let step = ((area.h - 20.0) / rows as f32).min(176.0);
+    let place = |n: usize| rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
     for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
+        let r = place(n);
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
         }
         ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
         preview(ui, w, r, true, player);
+    }
+    for (n, (s, h)) in snaps.into_iter().enumerate() {
+        snap_preview(ui, s, h, place(list.len() + n));
+    }
+}
+/// A snap group: its windows as they lie on their screen, side by side.
+fn snap_preview(ui: &mut Ui, s: &Snap, h: isize, r: Rect) {
+    let st = ui.st;
+    let names: Vec<&str> = s.windows.iter().filter_map(|(w, _)| st.wins.iter().find(|x| x.hwnd == *w)).map(|w| w.title.as_str()).collect();
+    let name = names.join(" + ");
+    ui.spot(r, &name, 15.0, Act::Snap(h));
+    ui.text(&name, rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0), 12.0, 400, ui.c.text);
+    let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
+    if shot.h <= 0.0 {
+        return;
+    }
+    ui.p.fill(shot, 9.0, ui.c.card);
+    let k = (shot.w / s.work.w).min(shot.h / s.work.h);
+    let (x, y) = (shot.x + (shot.w - s.work.w * k) / 2.0, shot.y + (shot.h - s.work.h * k) / 2.0);
+    for (w, at) in &s.windows {
+        let at = rect(x + (at.x - s.work.x) * k, y + (at.y - s.work.y) * k, at.w * k, at.h * k).inset(1.5, 1.5);
+        if !st.wins.iter().any(|x| x.hwnd == *w && x.minimized) {
+            ui.out.thumbs.push((*w, at));
+        } else if let Some(id) = st.owner.get(w) {
+            // A minimised window has no picture to show.
+            ui.p.fill(at, 6.0, ui.c.text.alpha(0.06));
+            let side = (at.w.min(at.h) - 8.0).clamp(0.0, 32.0);
+            ui.picture(&IconRef::App(id.clone()), at.center(side, side));
+        }
     }
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.

@@ -173,6 +173,8 @@ pub enum Act {
     Window(isize),
     ShowDesktop,
     CloseWindow(isize),
+    /// Bring back the snap group of this window, with this one in front.
+    Snap(isize),
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
@@ -363,6 +365,8 @@ pub struct State {
     pub active: isize,
     pub attention: HashSet<isize>,
     pub tasks: Vec<Task>,
+    /// The snap groups, looked for when the windows of an app are shown.
+    pub snaps: Vec<os::wins::Snap>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
@@ -455,6 +459,7 @@ impl State {
             attention: Default::default(),
             agents: None,
             tasks: vec![],
+            snaps: vec![],
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
@@ -590,6 +595,15 @@ impl State {
         } else {
             own
         }
+    }
+    /// The snap groups an app button of that screen is in, each with its window there.
+    pub fn snaps_on(&self, id: &str, monitor: isize) -> Vec<(&os::wins::Snap, isize)> {
+        let own = self.windows_on(id, monitor);
+        self.snaps
+            .iter()
+            .filter(|s| s.windows.iter().all(|(h, _)| self.wins.iter().any(|w| w.hwnd == *h)))
+            .filter_map(|s| Some((s, s.windows.iter().find(|(h, _)| own.iter().any(|w| w.hwnd == *h))?.0)))
+            .collect()
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();

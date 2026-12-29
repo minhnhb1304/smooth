@@ -91,6 +91,35 @@ pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
     rect(within(at.0 - w / 2.0, work.x, work.right() - w), within(at.1 - h / 2.0, work.y, work.bottom() - h), w, h)
 }
 
+/// Which of these windows, front to back, sit side by side and fill `work` together, as a snap
+/// layout leaves them: indices of each such group, the front one first. A window that covers a
+/// group or hides behind one belongs to none.
+pub fn snap_groups(work: Rect, wins: &[Rect]) -> Vec<Vec<usize>> {
+    const EDGE: f32 = 8.0;
+    let full = work.w * work.h;
+    let inside = |r: &Rect| r.x >= work.x - EDGE && r.y >= work.y - EDGE && r.right() <= work.right() + EDGE && r.bottom() <= work.bottom() + EDGE;
+    let shared = |a: &Rect, b: &Rect| (a.right().min(b.right()) - a.x.max(b.x)).max(0.0) * (a.bottom().min(b.bottom()) - a.y.max(b.y)).max(0.0);
+    let mut left: Vec<usize> = (0..wins.len()).filter(|&i| inside(&wins[i]) && wins[i].w * wins[i].h < full * 0.95).collect();
+    let mut groups = vec![];
+    // The front window may be one over them, so each is tried as the first of a group.
+    let from = |left: &[usize], s: usize| {
+        let (mut group, mut covered) = (Vec::<usize>::new(), 0.0);
+        for &i in &left[s..] {
+            let r = &wins[i];
+            if group.iter().all(|&j| shared(r, &wins[j]) < EDGE * r.h.min(r.w)) {
+                group.push(i);
+                covered += r.w * r.h;
+            }
+        }
+        (group.len() >= 2 && covered >= full * 0.97).then_some(group)
+    };
+    while let Some(group) = (0..left.len()).find_map(|s| from(&left, s)) {
+        left.retain(|i| !group.contains(i));
+        groups.push(group);
+    }
+    groups
+}
+
 /// Tight bounding box `(x, y, w, h)` covering `boxes`, clamped to `0..w` and `0..h`.
 /// Empty input yields `(0, 0, 1, 1)` so an input window stays tiny and never spans the screen.
 pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32, i32, i32, i32) {
@@ -122,6 +151,24 @@ mod tests {
         assert_eq!(land((800.0, 600.0), (-1919.0, 361.0), work), rect(-1920.0, 360.0, 800.0, 600.0));
         assert_eq!(land((800.0, 600.0), (-1.0, 1399.0), work), rect(-800.0, 800.0, 800.0, 600.0));
         assert_eq!(land((2560.0, 1400.0), (-5.0, 900.0), work), work);
+    }
+    #[test]
+    fn windows_that_fill_the_screen_side_by_side_are_a_group() {
+        let work = rect(0.0, 0.0, 1920.0, 1032.0);
+        let (left, right) = (rect(0.0, 0.0, 960.0, 1032.0), rect(960.0, 0.0, 960.0, 1032.0));
+        assert_eq!(snap_groups(work, &[left, right]), vec![vec![0, 1]]);
+        // Three of them, one half and two quarters.
+        let (top, bottom) = (rect(960.0, 0.0, 960.0, 516.0), rect(960.0, 516.0, 960.0, 516.0));
+        assert_eq!(snap_groups(work, &[top, left, bottom]), vec![vec![0, 1, 2]]);
+        // A window in front of them leaves them a group but is not in it; one behind them neither.
+        let loose = rect(300.0, 200.0, 800.0, 600.0);
+        assert_eq!(snap_groups(work, &[loose, left, right, loose]), vec![vec![1, 2]]);
+        // A gap is no group, and neither is a single maximised window.
+        assert!(snap_groups(work, &[left, top]).is_empty());
+        assert!(snap_groups(work, &[work, left]).is_empty());
+        // A second group under the first.
+        let (a, b) = (rect(0.0, 0.0, 640.0, 1032.0), rect(640.0, 0.0, 1280.0, 1032.0));
+        assert_eq!(snap_groups(work, &[left, right, a, b]), vec![vec![0, 1], vec![2, 3]]);
     }
     fn it(k: char, w: f32) -> Item<char> {
         Item { kind: k, w }

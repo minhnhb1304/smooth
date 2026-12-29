@@ -128,6 +128,12 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::Snap(h) => {
+                self.close(false);
+                let group = self.st.snaps.iter().find(|s| s.windows.iter().any(|w| w.0 == h));
+                let windows: Vec<isize> = group.map(|s| s.windows.iter().map(|w| w.0).collect()).unwrap_or_default();
+                wins::raise_group(&windows, h);
+            }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
                 wins::close(h);
