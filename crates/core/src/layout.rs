@@ -154,6 +154,32 @@ pub fn snap_groups(work: Rect, wins: &[Rect]) -> Vec<Vec<usize>> {
     groups
 }
 
+/// How a window of a snap group is found again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Seen {
+    Gone,
+    Minimised,
+    /// Snapped, and seen there.
+    Snapped(Rect),
+    /// Neither snapped nor minimised.
+    Loose,
+}
+/// Whether a snap group seen before still stands while some of it is minimised: a minimised window
+/// is snapped no more, so its group is told by the rest, which has to be where it was.
+pub fn still_a_group(members: &[(isize, Rect)], seen: impl Fn(isize) -> Seen) -> bool {
+    let near = |a: &Rect, b: &Rect| (a.x - b.x).abs() < 2.0 && (a.y - b.y).abs() < 2.0 && (a.w - b.w).abs() < 2.0 && (a.h - b.h).abs() < 2.0;
+    let mut minimised = false;
+    let all = members.iter().all(|(h, r)| match seen(*h) {
+        Seen::Minimised => {
+            minimised = true;
+            true
+        }
+        Seen::Snapped(now) => near(&now, r),
+        Seen::Gone | Seen::Loose => false,
+    });
+    all && minimised
+}
+
 /// Tight bounding box `(x, y, w, h)` covering `boxes`, clamped to `0..w` and `0..h`.
 /// Empty input yields `(0, 0, 1, 1)` so an input window stays tiny and never spans the screen.
 pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32, i32, i32, i32) {
@@ -224,6 +250,20 @@ mod tests {
         // A second group under the first.
         let (a, b) = (rect(0.0, 0.0, 640.0, 1032.0), rect(640.0, 0.0, 1280.0, 1032.0));
         assert_eq!(snap_groups(work, &[left, right, a, b]), vec![vec![0, 1], vec![2, 3]]);
+    }
+    #[test]
+    fn a_group_stays_while_part_of_it_is_minimised() {
+        let (left, right) = (rect(0.0, 0.0, 960.0, 1032.0), rect(960.0, 0.0, 960.0, 1032.0));
+        let group = [(1, left), (2, right)];
+        let at = |a: Seen, b: Seen| move |h| if h == 1 { a } else { b };
+        assert!(still_a_group(&group, at(Seen::Minimised, Seen::Snapped(right))));
+        assert!(still_a_group(&group, at(Seen::Minimised, Seen::Minimised)));
+        // Nothing minimised: then its shape says whether it is a group, not this.
+        assert!(!still_a_group(&group, at(Seen::Snapped(left), Seen::Snapped(right))));
+        // The rest has moved, was dragged out of its place, or is gone.
+        assert!(!still_a_group(&group, at(Seen::Minimised, Seen::Snapped(left))));
+        assert!(!still_a_group(&group, at(Seen::Minimised, Seen::Loose)));
+        assert!(!still_a_group(&group, at(Seen::Minimised, Seen::Gone)));
     }
     fn it(k: char, w: f32) -> Item<char> {
         Item { kind: k, w }

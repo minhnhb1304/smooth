@@ -2176,6 +2176,8 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        // Kept up with every change, so a group is still known once part of it has been minimised.
+        st.snaps = wins::snaps(&st.wins, &st.snaps);
         self.recent.retain(|h| wins::exists(*h));
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.

@@ -2,7 +2,7 @@
 use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
 use crate::Post;
-use smooth_core::layout::{land, snap_groups};
+use smooth_core::layout::{land, snap_groups, still_a_group, Seen};
 use smooth_core::tasks::Aside;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
@@ -401,7 +401,7 @@ pub fn snaps(list: &[Win], before: &[Snap]) -> Vec<Snap> {
             }
             let snapped: Vec<(isize, Rect)> = list
                 .iter()
-                .filter(|w| w.monitor == m && !w.minimized && IsWindowArranged(hwnd(w.hwnd)).as_bool())
+                .filter(|w| w.monitor == m && !w.minimized && !cloaked(hwnd(w.hwnd)) && IsWindowArranged(hwnd(w.hwnd)).as_bool())
                 .filter_map(|w| {
                     let mut r = RECT::default();
                     DwmGetWindowAttribute(hwnd(w.hwnd), DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).ok()?;
@@ -419,19 +419,14 @@ pub fn snaps(list: &[Win], before: &[Snap]) -> Vec<Snap> {
             }
         }
     }
-    let near = |a: &Rect, b: &Rect| (a.x - b.x).abs() < 2.0 && (a.y - b.y).abs() < 2.0 && (a.w - b.w).abs() < 2.0 && (a.h - b.h).abs() < 2.0;
     for s in before {
         let taken = s.windows.iter().any(|(h, _)| out.iter().any(|o| o.windows.iter().any(|w| w.0 == *h)));
-        let mut minimized = false;
-        let still = s.windows.iter().all(|(h, r)| match list.iter().find(|w| w.hwnd == *h) {
-            Some(w) if w.minimized => {
-                minimized = true;
-                true
-            }
-            Some(_) => seen.iter().any(|(x, q)| x == h && near(q, r)),
-            None => false,
-        });
-        if !taken && still && minimized {
+        let now = |h: isize| match list.iter().find(|w| w.hwnd == h) {
+            None => Seen::Gone,
+            Some(w) if w.minimized => Seen::Minimised,
+            Some(_) => seen.iter().find(|x| x.0 == h).map_or(Seen::Loose, |x| Seen::Snapped(x.1)),
+        };
+        if !taken && still_a_group(&s.windows, now) {
             out.push(s.clone());
         }
     }
@@ -447,18 +442,26 @@ pub fn raise_group(windows: &[isize], focus: isize) {
                 let _ = ShowWindowAsync(w, SW_SHOWNOACTIVATE);
             }
         }
+        // Windows lets nobody but the program in front put a window on top, but anyone may make one
+        // stay on top and then not. Done to all of them in one go, they come up together, `focus` last
+        // and so in front. One that was kept on top already stays as it was.
+        let mut all: Vec<HWND> = others;
+        all.push(hwnd(focus));
+        all.retain(|&w| !WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32).contains(WS_EX_TOPMOST));
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-        // In one go if Windows lets us; a program that runs as administrator spoils the batch, so
-        // then each on its own, without waiting for one that hangs.
-        let batch = BeginDeferWindowPos(others.len() as i32).ok().and_then(|mut d| {
-            for &w in &others {
-                d = DeferWindowPos(d, w, Some(HWND_TOP), 0, 0, 0, 0, flags).ok()?;
-            }
-            EndDeferWindowPos(d).ok()
-        });
-        if batch.is_none() {
-            for &w in &others {
-                let _ = SetWindowPos(w, Some(HWND_TOP), 0, 0, 0, 0, flags | SWP_ASYNCWINDOWPOS);
+        for band in [HWND_TOPMOST, HWND_NOTOPMOST] {
+            // In one go if Windows lets us; a program that runs as administrator spoils the batch, so
+            // then each on its own, without waiting for one that hangs.
+            let batch = BeginDeferWindowPos(all.len() as i32).ok().and_then(|mut d| {
+                for &w in &all {
+                    d = DeferWindowPos(d, w, Some(band), 0, 0, 0, 0, flags).ok()?;
+                }
+                EndDeferWindowPos(d).ok()
+            });
+            if batch.is_none() {
+                for &w in &all {
+                    let _ = SetWindowPos(w, Some(band), 0, 0, 0, 0, flags | SWP_ASYNCWINDOWPOS);
+                }
             }
         }
     }

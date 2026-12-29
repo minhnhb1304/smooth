@@ -545,7 +545,7 @@ pub struct State {
     pub active: isize,
     pub attention: HashSet<isize>,
     pub tasks: Vec<Task>,
-    /// The snap groups, looked for when the windows of an app are shown.
+    /// The snap groups, looked for whenever the windows change.
     pub snaps: Vec<os::wins::Snap>,
     /// What the app whose menu is open offers in it.
     pub jumps: Vec<Group>,
