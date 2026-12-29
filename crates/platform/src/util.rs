@@ -360,19 +360,7 @@ pub mod session {
     }
     pub fn sleep() {
         let _ = allow();
-        std::thread::spawn(|| unsafe {
-            // Modern Standby has no sleep state for SetSuspendState to enter. It starts when the screen goes
-            // off, the way Start's Sleep turns it off.
-            let mut caps = SYSTEM_POWER_CAPABILITIES::default();
-            if GetPwrCapabilities(&mut caps) && caps.AoAc {
-                // Let the click that chose Sleep settle, or its input lights the screen again.
-                std::thread::sleep(std::time::Duration::from_millis(300));
-                if windows::Wdk::System::SystemServices::NtPowerInformation(ScreenOff, None, 0, None, 0).is_ok() {
-                    return;
-                }
-            }
-            SetSuspendState(false, false, false);
-        });
+        std::thread::spawn(|| unsafe { SetSuspendState(false, false, false) });
     }
     pub fn restart() {
         let _ = allow();

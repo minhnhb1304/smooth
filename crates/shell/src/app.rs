@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme, Underlay};
+use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -200,8 +200,6 @@ pub struct App {
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
     reached: Vec<isize>,
-    /// Screens with a maximised window, for the glass behind the bar.
-    maximised: Vec<isize>,
     /// Where the fingers are over the switcher, and how far they went before it was there.
     pub fingers: Option<smooth_core::touchpad::Pointer>,
     pub pending: (f32, f32),
@@ -315,7 +313,6 @@ impl App {
             tray_menu: None,
             covered: vec![],
             reached: vec![],
-            maximised: vec![],
             fingers: None,
             pending: (0.0, 0.0),
             revealed: None,
@@ -1361,8 +1358,7 @@ impl App {
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        // A window being maximised only moves; nothing else says so.
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered || c.bar.hide == Hide::Never && c.bar.underlay == Underlay::Maximised, Relaxed);
+        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, on);
@@ -1466,14 +1462,10 @@ impl App {
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
-        self.maximised.clear();
         for s in &self.screens {
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
             if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
                 self.reached.push(s.m.id);
-            }
-            if self.st.cfg.bar.underlay == Underlay::Maximised && self.st.wins.iter().any(|w| w.monitor == s.m.id && !w.minimized && wins::zoomed(w.hwnd)) {
-                self.maximised.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
@@ -1526,13 +1518,6 @@ impl App {
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
-            let band = !away
-                && match self.st.cfg.bar.underlay {
-                    Underlay::Never => false,
-                    Underlay::Maximised => self.maximised.contains(&id),
-                    Underlay::Always => true,
-                };
-            s.underlay(&self.st, self.motion, band);
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
@@ -2167,7 +2152,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.underlay)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();

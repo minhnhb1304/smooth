@@ -8,7 +8,7 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Band, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -141,8 +141,6 @@ pub struct Overlay {
     bars: ContainerVisual,
     panels: ContainerVisual,
     touch: Touch,
-    /// Glass behind the whole bar, where maximised windows end.
-    band: Band,
     style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
@@ -200,10 +198,6 @@ impl Overlay {
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
-        let style = GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?;
-        let band = Band::new(gfx, (m.w as f32, m.h as f32))?;
-        band.style(&style, &st.pal)?;
-        root.Children()?.InsertAtBottom(&band.root)?;
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
@@ -216,8 +210,7 @@ impl Overlay {
             bars,
             panels,
             touch,
-            band,
-            style,
+            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -279,7 +272,6 @@ impl Overlay {
             None => Backdrop::Live,
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
-        self.band.style(&self.style, &st.pal)?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
@@ -317,12 +309,6 @@ impl Overlay {
             Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
         }
-    }
-    /// Cover the strip the bar keeps, edge to edge, or uncover it.
-    pub fn underlay(&self, st: &State, motion: Motion, on: bool) {
-        let h = (layout::STRIP * self.scale).round();
-        let (w, y) = (self.m.w as f32, if st.cfg.bar.edge == Edge::Top { 0.0 } else { self.m.h as f32 - h });
-        let _ = self.band.place(rect(0.0, y, w, h)).and_then(|_| self.band.show(on, motion.content_in()));
     }
     pub fn forget_strip(&mut self) {
         self.strip = None;

@@ -554,6 +554,3 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
-Glass behind the bar = Çubuğun arkasında cam
-Hides the wallpaper behind it = Arkasındaki duvar kâğıdını gizler
-When maximised = Ekranı kaplayınca

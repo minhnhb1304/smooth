@@ -552,6 +552,3 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
-Glass behind the bar = Sklo za lištou
-Hides the wallpaper behind it = Zakryje tapetu za ní
-When maximised = Při maximalizaci
