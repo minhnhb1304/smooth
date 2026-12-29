@@ -549,10 +549,23 @@ fn app_windows(ui: &mut Ui, id: &str) {
 /// A snap group: its windows as they lie on their screen, side by side.
 fn snap_preview(ui: &mut Ui, s: &Snap, h: isize, r: Rect) {
     let st = ui.st;
-    let names: Vec<&str> = s.windows.iter().filter_map(|(w, _)| st.wins.iter().find(|x| x.hwnd == *w)).map(|w| w.title.as_str()).collect();
-    let name = names.join(" + ");
-    ui.spot(r, &name, 15.0, Act::Snap(h));
-    ui.text(&name, rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0), 12.0, 400, ui.c.text);
+    let titles: Vec<&str> = s.windows.iter().filter_map(|(w, _)| st.wins.iter().find(|x| x.hwnd == *w)).map(|w| w.title.as_str()).collect();
+    ui.spot(r, &titles.join(" + "), 15.0, Act::Snap(h));
+    // Titles of windows are long, so the apps say whose they are: their icons first, which stay
+    // when the names do not fit.
+    let mut apps: Vec<&String> = vec![];
+    for id in s.windows.iter().filter_map(|(w, _)| st.owner.get(w)) {
+        if !apps.contains(&id) {
+            apps.push(id);
+        }
+    }
+    let mut head = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0);
+    for id in &apps {
+        ui.picture(&IconRef::App((*id).clone()), head.cut_left(16.0).center(16.0, 16.0));
+        head.cut_left(5.0);
+    }
+    let names: Vec<String> = apps.iter().map(|id| st.app_name(id)).collect();
+    ui.text(&names.join(" + "), head, 12.0, 400, ui.c.text);
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
     if shot.h <= 0.0 {
         return;
