@@ -152,7 +152,7 @@ pub struct Sprite {
     pub draw: Drawn,
     /// On its upper right corner.
     pub badge: Option<Badge>,
-    /// Grows when the pointer comes near.
+    /// Grows when the pointer comes near. A mark does so together with its icon, whose key is behind the colon in its own.
     pub magnify: bool,
 }
 /// What an app wants to say on its icon.

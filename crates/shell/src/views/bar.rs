@@ -973,19 +973,38 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+/// How thick the mark of an open app is.
+const MARK: f32 = 3.4;
+/// How far the mark is from the edge of the island, and how far its icon is from the mark. They share what an icon of that
+/// size leaves of the island, so the mark gives way to a large one.
+fn stand(icon: f32) -> (f32, f32) {
+    let free = H - icon - MARK;
+    let under = (free * 0.25).min(2.6);
+    // A small icon stays in the middle, where there is room enough.
+    (under, (icon * 0.12).min(free * 0.45).max((H - icon) / 2.0 + 1.0 - MARK - under))
+}
+/// How far below its icon the point is that both it and its mark grow around: the gap grows with them, and the mark comes
+/// nearer to the edge of the island, but not over it.
+pub fn ground(icon: f32, grows: f32) -> f32 {
+    let (under, gap) = stand(icon);
+    let far = gap + MARK;
+    far - ((under - 0.6) / (grows - 1.0).max(0.01)).min(far)
+}
 /// Where the icon of an app goes.
 fn place(r: Rect, icon: f32, edge: Edge) -> Rect {
-    let (x, y) = edge.inward(1.0);
+    let (under, gap) = stand(icon);
+    let (x, y) = edge.inward(under + MARK + gap - (H - icon) / 2.0);
     rect(r.cx() - icon / 2.0 + x, r.cy() - icon / 2.0 + y, icon, icon)
 }
 /// The place of a mark that begins there along the bar. Icons grow away from the edge of the screen, so it is on the side
 /// of the edge.
-fn mark(r: Rect, edge: Edge, from: f32, len: f32) -> Rect {
+fn mark(r: Rect, icon: f32, edge: Edge, from: f32, len: f32) -> Rect {
+    let under = stand(icon).0;
     match edge {
-        Edge::Bottom => rect(from, r.bottom() - 6.0, len, 3.4),
-        Edge::Top => rect(from, r.y + 2.6, len, 3.4),
-        Edge::Left => rect(r.x + 2.6, from, 3.4, len),
-        Edge::Right => rect(r.right() - 6.0, from, 3.4, len),
+        Edge::Bottom => rect(from, r.bottom() - under - MARK, len, MARK),
+        Edge::Top => rect(from, r.y + under, len, MARK),
+        Edge::Left => rect(r.x + under, from, MARK, len),
+        Edge::Right => rect(r.right() - under - MARK, from, MARK, len),
     }
 }
 
@@ -1073,7 +1092,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 _ if alert => tr("Wants your attention").into(),
                 _ => String::new(),
             };
-            let icon = place(r, icon, edge);
+            let (size, icon) = (icon, place(r, icon, edge));
             let draw = match st.app_icon(&t.id) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
@@ -1092,7 +1111,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 };
                 let mut line = |key: String, w, col| {
                     let from = if edge.upright() { icon.bottom() - w } else { icon.x };
-                    ui.out.sprites.push(Sprite { key, r: mark(r, edge, from, w), draw: Drawn::Dot(col), badge: None, magnify: false })
+                    ui.out.sprites.push(Sprite { key, r: mark(r, size, edge, from, w), draw: Drawn::Dot(col), badge: None, magnify: true })
                 };
                 line(format!("dot:{key}"), (icon.w * p.percent as f32 / 100.0).max(4.0), col);
                 line(format!("line:{key}"), icon.w, c.faint.alpha(c.faint.a * 0.6));
@@ -1111,7 +1130,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{key}"), r: mark(r, edge, edge.turn(r.center_point()).0 - w / 2.0, w), draw: Drawn::Dot(col), badge: None, magnify: false });
+                ui.out.sprites.push(Sprite { key: format!("dot:{key}"), r: mark(r, size, edge, edge.turn(r.center_point()).0 - w / 2.0, w), draw: Drawn::Dot(col), badge: None, magnify: true });
             }
         });
     }
@@ -1869,12 +1888,37 @@ mod tests {
         for size in [Bar::ICON_SIZE_MIN, 26.0, Bar::ICON_SIZE_MAX] {
             let big = size * Bar::GROWTH_MAX;
             for edge in Edge::ALL.iter().copied() {
-                let on = edge.turn((SLOT, PILL_H));
+                let on = edge.turn((SLOT, H));
                 let slot = rect(0.0, 0.0, on.0, on.1);
-                let (icon, dot) = (place(slot, size, edge), mark(slot, edge, 10.0, 16.0));
+                let (icon, dot) = (place(slot, size, edge), mark(slot, size, edge, 10.0, 16.0));
                 let (icon, dot) = (edge.seat(on, icon), edge.seat(on, dot));
                 assert!(dot.off > 0.0 && dot.far() <= icon.off + 0.01, "{edge:?} {size}: {dot:?} {icon:?}");
                 assert!(icon.off + big > icon.far(), "it grows away from the edge");
+            }
+        }
+    }
+
+    #[test]
+    fn the_gap_to_the_mark_grows_with_the_icon() {
+        use super::*;
+        use smooth_core::config::Bar;
+        for size in Bar::ICON_SIZE_MIN as u32..=Bar::ICON_SIZE_MAX as u32 {
+            for growth in [Bar::GROWTH_MIN, 1.4, Bar::GROWTH_MAX] {
+                let bar = Bar { icon_size: size as f32, growth, ..Default::default() };
+                let (size, grows) = (bar.icon_size, bar.grows());
+                for edge in Edge::ALL.iter().copied() {
+                    let on = edge.turn((SLOT, H));
+                    let slot = rect(0.0, 0.0, on.0, on.1);
+                    let (icon, dot) = (edge.seat(on, place(slot, size, edge)), edge.seat(on, mark(slot, size, edge, 10.0, 16.0)));
+                    let gap = icon.off - dot.far();
+                    assert!(gap >= 2.0 && dot.off >= 1.0 && icon.far() <= H - 1.0, "{edge:?} {size}: {gap}");
+                    // Under the pointer.
+                    let at = icon.off - ground(size, grows);
+                    let big = |off: f32| at + (off - at) * grows;
+                    assert!((big(icon.off) - big(dot.far()) - gap * grows).abs() < 0.01);
+                    assert!(big(dot.off) > 0.59 && big(dot.off) < dot.off, "{edge:?} {size} {grows}: it goes to the edge, not over it");
+                    assert!(big(icon.far()) < H + 20.0, "{edge:?} {size} {grows}: below the name of the app");
+                }
             }
         }
     }

@@ -376,6 +376,12 @@ impl Lens {
         e.SetScalarParameter(h!("m"), max - 1.0)?;
         v.StartAnimation(h!("Scale"), &e)
     }
+    /// Let a visual grow just as much as another one does.
+    pub fn along(v: &Visual, with: &Visual) -> Result<()> {
+        let e = v.Compositor()?.CreateExpressionAnimationWithExpression(h!("o.Scale"))?;
+        e.SetReferenceParameter(h!("o"), with)?;
+        v.StartAnimation(h!("Scale"), &e)
+    }
     pub fn follow(&self, x: f32) -> Result<()> {
         self.props.InsertScalar(h!("x"), x)
     }
