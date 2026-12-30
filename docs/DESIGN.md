@@ -29,7 +29,7 @@ shell    state, views, input, and the loop that ties them together
 
 Each monitor has a pair of windows:
 
-- the **showing** window has no redirection bitmap, holds the tree of visuals and lets every click through. It is as high as the bar, and
+- the **showing** window has no redirection bitmap, holds the tree of visuals and lets every click through. It is as deep as the bar, and
   covers the screen only while something is open or moving, so that programs that let you pick a window find yours;
 - the **input** window is invisible and has a region cut to the islands and panels, so clicks elsewhere reach whatever is below.
 
@@ -51,7 +51,15 @@ set**: x, y, width, height, corner radius. The springs run on those numbers. The
 changes, because none of them has a size of its own.
 
 Three backdrops: *live* (blurred windows behind, from the host backdrop brush), *wallpaper* (a blurred picture painted once, the
-cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
+cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency). Before version 2004 of
+Windows 10 there is no *live*, and the wallpaper stands in. From there to Windows 11 it needs a call without documentation
+(`util::see_behind`).
+
+While power is saved (`State::saving`, by default while Windows saves energy), the wallpaper takes the place of live glass, the springs are
+the calm ones, and nothing moves without end: no sound wave, no title that scrolls by. Windows says when that begins and ends; nobody asks it.
+
+In a contrast theme (`State::contrast`) every colour is one of the theme, the glass is solid and has no shadow, and `Palette::edge` is set:
+`Ui::plate` and `Ui::chosen` draw an outline then, where a faint fill would not be seen.
 
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
@@ -76,7 +84,8 @@ Three things move on layers of their own, so that they never have to know about 
 
 - An island sits in a *carrier* (`compose/play.rs`) that takes it over the edge of the screen and back. All islands set out from the pointer: the delay grows
   with the distance to it, and what is close starts smaller and is damped less, so it swings further. That is why the bar looks fullest where the
-  pointer is. A carrier that is called back halfway turns around where it is.
+  pointer is. A carrier that is called back halfway turns around where it is. Before it leaves, the bar lifts a little, most where the pointer was. That is
+  only the speed it sets out with, so it is gone as soon as without.
 - An app icon is two visuals. The outer one glides along the bar and grows under the pointer, by an expression; the inner one is squashed by a click
   and hops.
 - The highlight of a button is squeezed, and a round light clipped to the button spreads from the click. It is thrown away afterwards.
@@ -85,7 +94,7 @@ To put a moving value somewhere *at once*, start an animation of a millisecond (
 and is wrong now and then: the compositor skips a value it believes to be there already, and does not know where an animation has left it.
 For the same reason a spring from a value to the same value is not started at all.
 
-If Windows is set to show no animations, values jump and only short fades remain.
+If Windows is set to show no animations, or `look.animations` says so, values jump and only short fades remain.
 
 ## Painting
 
@@ -132,12 +141,15 @@ not return within the time Windows allows, it would be removed without notice, s
 its idea of the held keys with the real one, since key releases disappear behind the lock screen and administrator prompts. And a release always
 goes where its press went: if Windows saw Ctrl go down and not come up, it would stay down for every program.
 
+The key above Tab is known by its place, because what it types depends on the keyboard. With Alt it goes through the windows of the app in
+front, but only when that is switched on: Japanese input methods and some editors use this shortcut.
+
 Windows opens its own Start when Win is released and no other key came in between, so a key without a meaning is slipped in. While some games
 run, even minimised, Windows takes no keys from other programs. That is tried out when Win goes down in a game, and outside of one once Windows
 has refused a key, until it takes one again. Not at every press: other programs see that key too, and Telegram lost the next letter over it. If it
 fails, Windows never hears that Win is down, and what it would have done with Win+E and the like is done by the shell (`Key::Native`). In a game only
-Win on its own and Alt+Tab are taken, everything else stays with Windows. A Store app in full screen gives way to nobody but Windows, so there Alt+Tab is
-left to it, too.
+Win on its own and Alt+Tab are taken, everything else stays with Windows. A Store app in full screen, or a small one kept on top, gives way to nobody but Windows,
+so there Alt+Tab is left to it, too.
 
 The hook hears nothing at all while a program that runs as administrator is in front, and some games have the same effect. There Windows opens its own
 Start, whatever we do. But it also tells everybody which window comes to the front. When that is its Start, and the key is ours, theirs is closed with the
@@ -156,6 +168,18 @@ The keys for the brightness never reach a program at all, and by the time Window
 same moment, it is closed and the pill speaks; otherwise it is about something else, such as flight mode, and can be seen 150 ms later. A
 brightness that changes by itself has no window, and nothing is said. The guard and `--restore` make the window visible again.
 
+## Fingers
+
+A finger arrives as pointer messages and never becomes a mouse: a mouse would stay where the finger was lifted, light things up and open
+previews there. What it wants is decided once, in `core/finger.rs`: a tap is a click, resting is the right button, sideways on the bar or on
+a slider drags, up and down scrolls. A list that was pushed goes on with a spring whose stiffness follows from its speed and from how far it may
+go, so it neither jerks when the finger lifts nor runs over the end. Pens still arrive as the mouse.
+
+What would leave with the pointer, such as a bar called from the edge, stays four seconds after a finger was there.
+
+Tapping a field calls the keyboard of Windows. Where it covers the bottom of a screen, that screen is that much lower until the field is left, so
+the bar and its panels move above it. In other programs Windows shows that keyboard by itself, and has no public way to ask for it there.
+
 ## The language of the keyboard
 
 Windows has one for every thread, so the label tells about the thread that is typed into (`platform/keyboard.rs`). That is not always the
@@ -173,6 +197,13 @@ Reading it asks nothing of the device itself. `core/bluetooth.rs` finds out whic
 without one the names decide. It is read when the quick settings open. While there are rings on the bar, Windows also tells when a device comes or
 goes, and the levels are read then and every ten minutes. Without the rings nothing listens. What makers send in their own way, mostly
 to a receiver in a USB port, is not known to Windows and not shown.
+
+## Sticks and disks
+
+`platform/drives.rs` lists what can be pulled out: what Windows calls removable and has a medium in it, and fixed disks on USB or FireWire, but never the
+one Windows runs from. It is read when a letter comes or goes and when the quick settings open; no rights are needed. Ejecting asks the device
+manager of Windows for the whole device with all its letters. A card in a reader is locked and dismounted instead, or the reader would be gone with it.
+Windows refuses while a file is open, and the pill passes that on.
 
 ## Music in the pill
 
@@ -214,6 +245,11 @@ of its own, so that the file can have a name that says something wherever it is 
 picture, so the same one is never there twice. There is room for 60 pictures and 150 other things, or for fewer or more if somebody wants that; what
 is kept for good does not count. What is to be forgotten after some days goes with the minute of the clock, so nothing runs for it.
 
+The list and its pictures are sealed with the key Windows keeps for the user (`platform/vault.rs`), so another account, or a disk in another
+computer, shows nothing. It does not help against programs of the same user. What older versions wrote is read as it is. A picture that another
+program is to see, because it is dragged out, opened, drawn on or shown in its folder, becomes an ordinary file before that and stays one: nobody
+knows how long the other program comes back to it. A list that cannot be opened is put aside as `stash.bad`.
+
 Text that looks like an access key, a token or a private key is not remembered (`core/secrets.rs`). The patterns are few and strict: a commit, an address
 or a page about passwords has to stay. The text in a picture is read by Windows on this computer (`platform/ocr.rs`), and QR codes are made by
 `core/qr.rs`, at the lowest level of correction and up to 858 bytes: more would be too fine for the camera of a phone.
@@ -221,6 +257,10 @@ or a page about passwords has to stay. The text in a picture is read by Windows 
 Pasting is a short wait rather than an action. The thing goes on the clipboard, the window from before gets the keyboard back, and Ctrl+V is only
 pressed once that window has had it for a moment and *every key is up*. An Enter still held down would repeat in the other window, and in a chat that
 sends the message. If the window does not come, or runs as administrator, it stays with copying, and the pill says so.
+
+A browser drags a picture as names and contents of files that do not exist yet, next to its address as text; mail programs do the same with
+attachments. Whatever has the name of a picture is read when it is let go (`shell/drop.rs`), up to 64 MB, because the other program takes it back right after.
+It then is a picture like one that was copied. If it cannot be read, its address is kept.
 
 A picture counts as a screenshot if it comes from a program that takes them, or right after the keys for one. It then flies from
 the pointer to its place in the pill. While the editor of the Snipping Tool is in front, each stroke copies the picture again;
@@ -259,12 +299,28 @@ edge, which one can choose; the windows hear of a new one only when the slider i
 Explorer does not always say so when it drops the strip, so the look every two seconds (see *Hiding*) compares the work area too, and asks for
 a new strip up to five times in a row.
 
+Windows takes what is maximised along to the new room, but not every time: we have seen it leave all of them where they were, with a gap at the
+edge or under the bar. So once the room has changed, on the way out, too, and by the guard after a crash, whatever has not followed is moved by
+as much as each side of the room has (`layout::follow_room`). Only a window that filled the old room exactly is touched, and none that is full
+screen.
+
 A bar can lie on one strip of glass from side to side, always or while a window fills the screen. The strip is exactly as high as what is
 reserved, so no line of the desktop shows between it and a maximised window. The islands on it give up glass, shadow and rim of their own
 (`Glass::bare`) and move to the middle of the strip; a panel that grows out of one has them back while it is open. Next to something full screen
 there is no strip, and without the setting it is not even built.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
+
+Windows asks every shell hook where a window goes when it is minimised (`HSHELL_GETMINRECT`) and waits only a moment for the answer. The
+main thread may be waiting for the next frame then, so the hook has a thread of its own (`win::listener`). It knows where the icons on the bar
+rest and passes everything else on. The animation is still the one of Windows.
+
+## The profiles of a browser
+
+A window can have an app id of its own. Browsers give the windows of every profile but the first the id of the browser and something after a
+dot, and next to it the name, the picture and the command of the profile (`RelaunchCommand` and its siblings among the properties of the
+window). `wins::profile` reads those, and such a window goes to a button of its own. One that is pinned or hidden is kept in `bar.profiles`,
+as nobody can be asked while it has no window. Screen time counts for the browser.
 
 ## Windows that are left out
 
@@ -286,11 +342,17 @@ reaches it), whether the pointer called it back, whether something of it is open
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
   The thin line that can be left in its place keeps the window there, though never next to something full screen.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
-  from there. It leaves once the pointer is 80 units away. At the top, the thread ends before the buttons of a window in the right corner.
+  from there. It leaves once the pointer is 80 units away. At the top and at the right, the thread leaves out the corner with the buttons of a
+  window.
+- If it is told to, it also comes out while a program wants the user (`State::alerts`, the same that turns the line amber), and stays until that is over.
+  Not over something that is full screen, and not while nothing is to disturb.
 - What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about
   unseen while the mouse turns the view. On the screens a game leaves free the bar still takes clicks.
 - In Xbox mode every screen counts as covered by a game, and the bar reserves no space. Windows says when that mode begins and ends.
+- Pointing at “Show desktop” shows the desktop by the same effect of Windows as the preview of a window, if peeking is on.
 - “Show desktop” puts the desktop in front of a program in full screen without minimising it. What is behind the desktop covers nothing.
+- The window of a screenshot tool lies over everything, the bar too, and the taskbar would not show it. The bar stays where it is below it, instead of
+  leaving and coming back for every screenshot.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,
   and the edge is easy to hit.
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
@@ -310,6 +372,42 @@ one of them at most). `core/layout.rs` places them.
   bar looks like in the meantime, or a wide island would jump to and fro.
 - Out in a corner of the screen a click means the island next to it.
 
+## An upright bar
+
+At the left or the right edge the bar is as narrow as it is high elsewhere, and its rows stand below each other. There is one translator for this,
+`Edge` with its `Seat` in `core/layout.rs`: a place is so far along the edge, so long, so far from it and so deep. Everything about the bar is said in
+these words and turned into `x` and `y` at the end, so there is one bar and not four. Another edge begins all windows anew (`App::start_over`).
+
+- Text is never turned. `Flow` in `views/bar.rs` puts the parts of an island next to each other or below each other, and where that is not enough
+  the upright form stands next to the lying one. Meters are always compact there, and names next to icons are left out.
+- The pill has a short form in the column. When it has something to tell it lies down into the screen, in the form it has everywhere, over the
+  windows (`State::pill_lies`), and none of its neighbours moves. What lasts, such as music or a timer, lies there for 3.5 seconds when it is new and
+  while the pointer is on it. Where a panel is open, the short form has to do.
+- The column cannot grow into a panel, so all panels open beside it. They unfold from their island and go back into it.
+
+## From right to left
+
+A language that is read from right to left (`@direction = rtl`) turns the whole layout around, and there is no switch for it. The views know
+nothing of this. They count from the left as ever, and two places mirror what they do:
+
+- The painter mirrors the place of everything it draws (`Painter::at`), and gives each text its direction: one with Arabic or Hebrew letters is
+  read from right to left, any other from left to right, and names inside of it are the work of DirectWrite.
+- `Ui::done` mirrors the record of the view once: what can be clicked, dragged, scrolled and typed into. From there on, everything is where it is
+  seen, for the pointer, the focus, the animations and the readers of the screen.
+
+What belongs to the layout goes with it: sliders fill up from the right, the scroll mark is on the left, a curve has its newest value on the
+left, menus open to the left of the pointer, and the arrows that point back and on are changed for each other. What means the same everywhere stays:
+pictures, rings, clock times, QR codes, the digits of a code, the keys of a player and how far a song is. A view keeps such a thing with `Ui::fixed`.
+
+- The lying bar is mirrored like the taskbar of Windows: the first group begins at the right edge, the clock is at the left. The order that is kept is
+  the same, so another language changes nothing in the settings, only the first group is called the right one there. `layout::mirrored` says so to the
+  few places that think along the bar. An upright bar stays at the edge where the user has put it, and only what is in it is mirrored.
+- The arrow keys follow the text in a field, by its first letter, and the layout in a row. Win and an arrow, and going to the neighbour above or
+  beside, mean the side of the screen.
+- Digits are the ones of the region (`util::zero_digit`) as long as it speaks the language of the interface, or else those of the file (`@digits`). The
+  painter puts them in when it draws, next to Arabic letters or alone, so everything behind it counts with `0` to `9`. What was typed or copied keeps
+  its own.
+
 ## Moving windows
 
 Pointing at a preview can show the window whole, if that is switched on. Windows has no public call for it, only `dwmapi` number 113
@@ -325,6 +423,13 @@ Windows keeps it on its screen otherwise. Everything is posted, never sent, so a
 
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
 
+## Virtual desktops
+
+The public interface of Windows (`IVirtualDesktopManager`) only tells on which desktop a window is. Those that can do more are private and
+change from version to version. So the island reads what Explorer writes into the registry (`platform/desks.rs`; the thread that waits for
+changes there exists only while the island or the wheel needs it), and presses Win+Ctrl+→ and the like to change something. A notch of the
+wheel is a step there, and so is a whole swipe on a touchpad (`core/wheel.rs`).
+
 ## Notification-area icons
 
 Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
@@ -333,11 +438,28 @@ not documented by Microsoft; the notes of the [ManagedShell](https://github.com/
 The parser accepts any bytes without panicking.
 
 What was running before Smooth has sent its icon to Explorer already. Smooth asks for it as Explorer does after a restart, with `TaskbarCreated`: everybody
-at the start, then those without an icon after 3, 12 and 40 seconds, and again whenever Explorer's window was in front of ours for a moment. No window is asked more
-than five times, so all of this comes to an end. A change to an icon we never heard of, which Explorer accepts, brings the icon too if it says enough.
+at the start, then those without an icon after 3, 12 and 40 seconds, again whenever Explorer's window was in front of ours for a moment, and when somebody opens the
+panel with the icons. No window is asked more than eight times, so all of this comes to an end. A change to an icon we never heard of, which Explorer accepts, brings the icon too if it says enough.
+
+Some messengers let their icon blink when somebody writes, and do nothing else. No message says so, but the picture is blank every other
+time. Twice within 2.5 seconds is blinking (`core/blink.rs`): the app turns amber on the bar like one whose window flashes, and the pill names it if it does so for windows.
+If the app has no window, a click on either is passed on to that icon, because starting some of these programs again gives a second one. When nothing
+has come of it after a second, it is started after all. In general a click on an icon in the notification area may just as well open a menu, so for an app that
+does not blink this is a line in its menu, off at first.
 
 Menus of Windows stay on top by themselves, but what a program draws instead often does not. While such a window of a tray icon is in front, ours on
 that screen go right below it. A window the taskbar would show does not have that effect, or the bar would be gone for as long as it is in front.
+
+## Badges
+
+`ITaskbarList3` in a program looks for the property `TaskbandHWND` on the taskbar and sends what it is told to the window in it, Explorer's list
+of tasks. Ours carries a small window of our own there, `SmoothTasks`, which looks at the badges and passes everything on, so Explorer has them too. Explorer's
+taskbar gets the same property, since some versions of Windows keep it in front of ours. What was there is noted next to it and comes back when Smooth
+ends, and with `taskbar::restore` after a crash; without the noted window nothing is touched. A program that asked before Smooth was there keeps
+talking to Explorer until it is started again. How far a program is with something, such as Explorer with a copy, comes the same way.
+
+The numbers of apps from the Store are not sent to any window. They are in the database that notifications are read from, and `badges.rs` waits for
+changes there the same way.
 
 ## Search
 
@@ -359,20 +481,45 @@ themselves, such as `node_modules`, are left out.
   keeps its own file encrypted, and we leave it alone.
 - The folders of its menu are the folders the shortcuts are in (`apps::sort_into_folders`).
 - What an app offers in its menu is in a file named after its id (`platform/jumps.rs`). Microsoft does not document what it looks like. So it is read only when
-  that menu opens, and the first thing in it that is not a shortcut ends the reading.
+  that menu opens, and the first thing in it that is not a shortcut ends the reading. Many apps list no files there and leave them to Windows; those come from
+  `IApplicationDocumentLists`, which is documented, and only the ones on a disk of this computer that are still there.
 
 ## Limits and faces
 
-Plan limits are read, never asked for. `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
+Plan limits are read, not asked for, unless the user wants it (below). `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
 `~/.t3/caches` (only the limits; the rest of those files is left alone), the sessions Codex writes down, what Claude Code hands to its status
-line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), and files or addresses in a format of our own. The same account from two sources is one account, with the newer numbers. An
+line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), the readings Orca keeps in `%APPDATA%\orca` (off at first; of each service only the account it read last), and files or addresses in a format of our own. A folder with such a file is watched, so that a change shows at once. The same account from two sources is one account, with the newer numbers. An
 account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. When its `desktop-settings.json` says that it
 works in WSL, `wsl.exe` reads the same files there, every five minutes at most and only while that distribution runs: looking must not start it. Numbers, bars and rings say what is left, unless the settings ask for what is used.
+
+Who has several accounts of Claude gives each a folder with `CLAUDE_CONFIG_DIR`, and the status line of each writes a file of its own, named after that
+folder. A session that waits keeps repeating the limits it heard last, so a reading only counts if it is not what the same session said before.
+
+The symbols of services (`views/marks.rs`) are outlines of Simple Icons, which are in the public domain (CC0), as short lists of points and always in the
+colour of the text. A service without one has its first letter. Where its program is installed, the panel shows the icon of that.
+
+Claude Code and Codex can be asked for the numbers of right now (`shell/ask.rs`, two switches, both off at first). Codex is asked through the server it brings
+for editors, `codex app-server`. Claude Code is asked `/usage`, which it answers by itself, with `--safe-mode` so that hooks and plugins stay out of it; if the
+answer ever says that it cost something, it is not asked again until Smooth starts anew. Both only while somebody can see the numbers: at most every ten minutes while the panel is open, every
+thirty while they are only on the bar, and not when a file has newer ones. `platform/ask.rs` starts them without a window and gives them thirty seconds. They
+live in a job that ends them with everything they started. Neither the keys they sign in with nor the addresses they call are any business of Smooth: a service that has no such
+command, or whose terms do not allow another program to start it, is left out.
 
 The agents of T3 Code come from its database, `userdata/statev2.sqlite`. It is opened read-only and only for the length of one query (3 ms on a
 database of 1.2 GB), because T3 Code replaces the file when it tidies up, and only after its write-ahead log has changed. The query asks for
 titles and states, never for messages. `core/agents.rs` decides what they mean, by the rules T3 Code applies itself. A database this does not
 understand is the same as none. One inside WSL is not read: SQLite cannot lock it from Windows, and without the lock it could be damaged.
+
+The sessions of GitHub Copilot come from `~/.copilot/session-state` (or `COPILOT_HOME`), where each has a folder with a list of events that only
+grows. `core/copilot.rs` follows it: a session is done when an answer ends that wants no tool, and it waits while a question or a request for
+permission has no answer. It reads the kinds and numbers of events and skips the words. Lists can have hundreds of megabytes, so the first look is at
+the end only, and later ones at what was added. The files of the last two days are looked at every two seconds, and new ones are searched for every 15.
+A crash leaves no event, so a session goes on only as long as the process named in its `inuse.<number>.lock` lives. That process and those that
+started it also lead to the window: the one of the app, or the terminal. Nothing is looked for while this is off.
+
+OpenCode keeps its sessions in `~/.local/share/opencode/opencode.db`, which is read the way the database of T3 Code is. Since its version 2 a session
+says itself how it goes; before that its last message tells. A run nobody has heard of for a while counts as over. What it needs permission for is only
+in its memory, so its own notifications are not held back. OpenChamber lets OpenCode do the work, so its sessions are among them.
 
 Windows gives other programs the words of a notification but not its picture. That is in the original text, which Windows keeps in
 `wpndatabase.db`. Everything is read from there: it is opened read-only, with the SQLite that comes with Windows, and only when its size or time, or that
@@ -392,11 +539,51 @@ All banners of Windows share one window. To hide them, it is moved below the scr
 place for the next one, so there is nothing to undo, however Smooth ends. A banner with something to answer keeps its place, and so does one that no
 new notification explains.
 
+## Calendars
+
+A `Date` is always a Gregorian one, in the files, in what is typed and in every sum. Another calendar is only a way to show it, chosen under
+*Settings → General*: a second one for the small days below those of the month, or one by which months are laid out and days are named. Nothing of
+this comes from tables of our own. Windows has it all in its ICU (`platform/calendars.rs`), which is loaded when such a calendar is first needed and
+writes a day once: number, month, year, and the way a language puts them together. Where a month begins and ends follows from the numbers of its days
+(`calendars::month`), so every calendar of months can be laid out by the same few lines. The lunar ones of East Asia are written as at home, also in
+other languages, as Windows does it on its taskbar. Only the Vietnamese one is not in Windows, and is worked out from the moon and the sun
+(`core/calendars.rs`).
+
+A week begins with the day the region of Windows says, unless another one is chosen.
+
 ## Timers and events
 
-A stopwatch is a timer that counts up, and a break after focus is an ordinary timer. So both are in the same place and outlive an update. The sound at the end is
-the alarm of Windows, played once. Reminders go with the minute of the clock too, and one that was slept through is still told while its event has not begun. An event
-only gets a button to join when its text holds an `https` address of a service known for video calls (`core/ics.rs`): a calendar may come from a stranger.
+A stopwatch is a timer that counts up, and a break after focus is an ordinary timer. So both are in the same place. Each change is written down at once,
+so they also outlive an update and a restart. The sound at the end is the alarm of Windows, played once. Reminders go with the minute of the clock too,
+and one that was slept through is still told while its event has not begun. An event only gets a button to join when its text holds an `https` address
+of a service known for video calls (`core/ics.rs`): a calendar may come from a stranger.
+
+## Meters
+
+One thread measures the computer, and only while a meter or its panel can be seen: every two seconds for the bar, every second for a panel, every
+five next to a game. Hidden, it holds nothing open.
+
+The load of the processor is the number the Task Manager of the same Windows shows. Since Windows 11 24H2 that is the part of the time in which it was
+at work. Before, it was how much it got done compared with its normal clock (`% Processor Utility`), which is more when it runs faster than that.
+
+Windows counts for every engine of every graphics card how long it ran for which program (`GPU Engine`), whoever made the card. `platform/counters.rs`
+asks for these counters directly. The library that is meant for it (PDH) gives the same numbers, but takes a third of a second and 6 MB to begin with; a
+reading takes less than a millisecond either way. `core/gpu.rs` adds up the programs on each engine, and the busiest engine stands for the card. With
+several cards the busiest one is shown, and it stays until another has clearly more to do, unless one was chosen by its name. The temperature comes from the
+driver through Windows (`D3DKMT_ADAPTER_PERFDATA`), where it tells one, and is asked for only of the card that is shown: a card that sleeps in a laptop
+would wake up for it. So one that was chosen does not show it either while it has nothing to do, if it is not the one with the main screen.
+
+The traffic is that of one adapter, the one that leads to the internet or the one that was chosen: what goes through a VPN goes through the real one too
+and would count twice. Neither an adapter nor a drive that was chosen is forgotten while it is away. The disk island shows the first drive in the meantime,
+the network island nothing, as the numbers of another connection would only mislead.
+
+The list of programs in a panel comes from one answer of Windows about all processes, also those that nobody may open, such as the virus scanner.
+`core/stats.rs` counts each to the app it works for, going from parent to parent. A window of its own makes it an app, and so does being started by the
+desktop, by a service or by Smooth. The number of a process that ended is given to a new one, so a parent has to be older than its child.
+
+A click on one of them offers to end it, after a question. By then the list may be old, so a process is ended only if its number still belongs to the one
+that was started at that moment, and never if Windows cannot go on without it. Neither the desktop nor Smooth can be ended there, nor what belongs to
+Windows, unless it has a window.
 
 ## Uninstalling
 
@@ -429,9 +616,6 @@ A running program cannot be overwritten, but it can be renamed. So:
 
 So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
 
-GitHub answers “not found” for a repository that is not public. In that case Smooth asks `gh`, GitHub's own command line tool, if it is installed;
-it signs in by itself, and Smooth never sees a token.
-
 ## Files
 
 In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
@@ -439,14 +623,14 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | | |
 |---|---|
 | `config.toml` | settings; read again when somebody else changes it; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
-| `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
+| `todos.json`, `events.json`, `stash.json`, `screen.json` | your data; `stash.json` is sealed |
 | `habits.json` | what was chosen in the search for which letters: the last 400, only apps, tools and pages of the settings |
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `touchpad.json` | there only while gestures of the touchpad are ours: what they did before |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
-| `claude.json` | the last plan limits Claude Code reported |
+| `claude.json`, `claude-….json` | the last plan limits Claude Code reported, one file for each account |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
 
 Every file is written next to the old one and then swapped in, so a power cut leaves either the old or the new version.
@@ -466,4 +650,4 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - An assistant to chat with: not before 1.0. It needs keys, a renderer for answers, and a good reason to be in a shell.
 - Updates that install themselves: a shell should not restart in the middle of something.
-- Replacing Win+Tab and virtual desktops: Windows has no public interface for them.
+- Replacing Win+Tab and virtual desktops: Windows has no public interface for them, so the island uses the shortcuts of Windows.

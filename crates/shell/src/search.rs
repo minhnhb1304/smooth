@@ -1,7 +1,7 @@
 //! What typing in Start finds.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{pair, tr};
 use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search};
 use smooth_platform::apps::App;
@@ -79,7 +79,7 @@ fn app_hit(st: &State, app: &App, score: i32) -> Hit {
 }
 /// Where the program of an app is.
 pub fn place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
-    app_place(id, st.app(id))
+    app_place(id, st.app(st.profile(id).map_or(id, |p| &p.app)))
 }
 fn app_place(id: &str, a: Option<&App>) -> Option<(char, &'static str, Act)> {
     let act = match a {
@@ -105,8 +105,10 @@ fn app_actions(st: &State, id: &str, app: Option<&App>) -> [Vec<(char, &'static 
         run.push((g::SETTINGS, tr("App settings"), Act::Url(format!("ms-settings:appsfeatures-app?{family}"))));
     }
     let mut v = vec![];
-    let bar = st.pins().iter().any(|p| p == id);
-    let start = st.cfg.bar.start_pins.as_ref().map_or(bar, |pins| pins.contains(id));
+    let pinned = st.pins().iter().any(|p| p == id);
+    let start = st.cfg.bar.start_pins.as_ref().map_or(pinned, |pins| pins.contains(id));
+    // One that is hidden from the bar is not there, pinned or not.
+    let bar = pinned && !st.cfg.bar.hidden_apps.iter().any(|h| h == id);
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
     let gone = match app.map_or(&Remove::No, |a| &a.remove) {
@@ -144,7 +146,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let days = quickadd::sum(q, smooth_core::date::Date::of(st.now));
     if let Some(sum) = days {
         let (title, sub, copy) = match sum {
-            quickadd::Sum::Day(d) => (smooth_core::i18n::capital(&smooth_core::i18n::long_date(d)), d.key(), d.key()),
+            quickadd::Sum::Day(d) => (smooth_core::i18n::capital(&st.long_date(d)), d.key(), d.key()),
             quickadd::Sum::Days(n) => (smooth_core::i18n::plural(n, "day", "days"), q.to_string(), n.to_string()),
         };
         v.push(hit(&title, &sub, IconRef::Glyph(g::CALENDAR), tr("Result"), Act::Copy(copy), 1000));
@@ -157,7 +159,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
     }
     if let Some((name, url)) = search::shortcut(q) {
-        v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
+        v.push(hit(&pair(name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
     let other = search::other_layout(q);
     // Typed in the other layout by mistake. What was typed right comes first.
@@ -202,12 +204,18 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
+    // "Windows recovery" is the page "Recovery", while "Windows Update" has it in its name.
+    let bare = q.get(..8).filter(|w| w.eq_ignore_ascii_case("windows ")).map(|w| q[w.len()..].trim_start());
     for (name, also, url, glyph) in PAGES {
-        // Exactly, and more than letters here and there: there are many of them.
-        let called = [*also, tr(also)].into_iter().flat_map(|w| w.split(", ")).filter_map(|w| search::score_exact(q, w)).max().filter(|s| *s > 230 * words.len() as i32);
         let tool = !url.contains(':');
-        let file = tool.then(|| search::program_score(q, url)).flatten();
-        let Some(s) = score(tr(name)).max(score(name)).max(called.map(|s| s - 25)).max(file) else { continue };
+        let found = |q: &str| {
+            // Exactly, and more than letters here and there: there are many of them.
+            let enough = 230 * q.split_whitespace().count() as i32;
+            let called = [*also, tr(also)].into_iter().flat_map(|w| w.split(", ")).filter_map(|w| search::score_exact(q, w)).max().filter(|s| *s > enough);
+            let file = tool.then(|| search::program_score(q, url)).flatten();
+            search::score(q, tr(name)).max(search::score(q, name)).max(called.map(|s| s - 25)).max(file)
+        };
+        let Some(s) = found(q).max(bare.and_then(found)).max(mistaken(tr(name))).max(mistaken(name)) else { continue };
         // Windows has some of its tools among its apps.
         if tool && st.apps.iter().any(|a| a.target.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(url))) {
             continue;
@@ -278,6 +286,16 @@ mod tests {
         assert!(results(&st, "  ").is_empty());
     }
     #[test]
+    fn an_app_hidden_from_the_bar_can_be_pinned_there_again() {
+        let mut st = state();
+        st.cfg.bar.pins = Some(vec!["notion".into()]);
+        let bar = |st: &State| with_app(st, "notion")[1].last().map(|a| a.1);
+        assert_eq!(bar(&st), Some("Unpin from the bar"));
+        st.cfg.bar.hidden_apps.push("notion".into());
+        assert_eq!(bar(&st), Some("Pin to the bar"));
+        assert_eq!(with_app(&st, "notion")[1][0].1, "Unpin from Start", "there it still is");
+    }
+    #[test]
     fn a_slip_finds_an_app_but_ends_no_session() {
         let st = state();
         assert_eq!(results(&st, "claculator")[0].title, "Calculator");
@@ -332,6 +350,21 @@ mod tests {
             assert!(found.len() == 1 && results(&st, q)[0].title == name, "{q}");
         }
         assert!(!results(&st, "rkm").iter().any(|h| h.title == "Colours"), "letters here and there are not enough");
+    }
+    #[test]
+    fn a_page_is_found_with_windows_in_front() {
+        let st = state();
+        let first = |q: &str| results(&st, q)[0].title.clone();
+        for (typed, page) in [
+            ("windows recovery", "Recovery"),
+            ("Windows restore point", "Create a restore point"),
+            ("windows bluetooth", "Bluetooth and devices"),
+            ("windows sound", "Sound"),
+            ("windows update", "Windows Update"),
+        ] {
+            assert_eq!(first(typed), page, "{typed}");
+        }
+        assert!(!results(&st, "windows notepad").iter().any(|h| h.title == "Notepad"), "only what belongs to Windows");
     }
     #[test]
     fn a_program_is_found_by_its_file() {

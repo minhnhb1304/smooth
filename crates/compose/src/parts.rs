@@ -1,7 +1,7 @@
 //! Small things that move on top of painted content. The compositor runs all of them; once
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
-use crate::glass::{fade, go, put, span, ui_color};
+use crate::glass::{fade, go, put, single, span, ui_color};
 use crate::painter::TextStyle;
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -34,6 +34,17 @@ pub fn glide(v: &impl Interface, x: f32, y: f32, on: Option<Spring>) -> Result<(
             put(&v, h!("Offset.Y"), y)
         }
     }
+}
+
+/// Let a visual go on up or down as fast as it was pushed, in pixels per second.
+pub fn push(v: &impl Interface, y: f32, speed: f32, s: Spring) -> Result<()> {
+    let v: CompositionObject = v.cast()?;
+    let a = v.Compositor()?.CreateSpringScalarAnimation()?;
+    a.SetDampingRatio(s.zeta)?;
+    a.SetPeriod(span(s.period()))?;
+    a.SetInitialVelocity(speed)?;
+    a.SetFinalValue(&single(y)?)?;
+    v.StartAnimation(h!("Offset.Y"), &a)
 }
 
 /// A rounded outline or highlight that glides from place to place.
@@ -192,21 +203,24 @@ pub struct Marquee {
     _mask: Layer,
 }
 impl Marquee {
-    pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, text: &str, style: TextStyle) -> Result<Marquee> {
+    /// `rtl`: the text is read from right to left, so it begins there and passes the other way.
+    pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, text: &str, style: TextStyle, rtl: bool) -> Result<Marquee> {
         let c = &gfx.compositor;
-        // The edge on the left lies before the text, so its first letter is whole at rest.
+        // The edge where it begins lies before the text, so its first letter is whole at rest.
         const SOFT: f32 = 8.0;
-        let r = rect(r.x - SOFT * scale, r.y, r.w + SOFT * scale, r.h);
+        let r = rect(if rtl { r.x } else { r.x - SOFT * scale }, r.y, r.w + SOFT * scale, r.h);
         let one = gfx.shared.measure(text, style.size, style.weight, None).0.ceil() + 36.0;
         let (w, h) = (r.w / scale, r.h / scale);
         let line = gfx.layer()?;
         line.paint(one + w, h, scale, |p| {
+            p.mirror(rtl);
             p.text(text, rect(SOFT, 0.0, one, h), style);
             p.text(text, rect(SOFT + one, 0.0, one, h), style);
         })?;
         let mask = gfx.layer()?;
         mask.paint(w, h, scale, |p| {
             let white = Color::WHITE;
+            p.mirror(rtl);
             p.fill_gradient(p.area(), 0.0, &[(0.0, white.alpha(0.0)), (SOFT / w, white), (0.9, white), (1.0, white.alpha(0.0))], true)
         })?;
         let b = c.CreateMaskBrush()?;
@@ -220,9 +234,11 @@ impl Marquee {
         let a = c.CreateScalarKeyFrameAnimation()?;
         let linear = c.CreateLinearEasingFunction()?;
         let (rest, go) = (3.0, one / 32.0);
-        a.InsertKeyFrame(0.0, 0.0)?;
-        a.InsertKeyFrame(rest / (rest + go), 0.0)?;
-        a.InsertKeyFrameWithEasingFunction(1.0, -(one * scale).round(), &linear)?;
+        let away = -(one * scale).round();
+        let (from, to) = if rtl { (away, 0.0) } else { (0.0, away) };
+        a.InsertKeyFrame(0.0, from)?;
+        a.InsertKeyFrame(rest / (rest + go), from)?;
+        a.InsertKeyFrameWithEasingFunction(1.0, to, &linear)?;
         a.SetDuration(span(Duration::from_secs_f32(rest + go)))?;
         a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
         line.brush().StartAnimation(h!("Offset.X"), &a)?;
@@ -246,12 +262,16 @@ impl Verse {
         visual.SetClip(&c.CreateInsetClip()?)?;
         Ok(Verse { visual, line: None, gone: None })
     }
-    /// `on` and `time` are the way it moves and fades; without a spring the text is simply replaced.
-    pub fn show(&mut self, gfx: &Rc<Gfx>, scale: f32, text: &str, style: TextStyle, on: Option<Spring>, time: Duration) -> Result<()> {
+    /// `on` and `time` are the way it moves and fades; without a spring the text is simply replaced. `rtl`: as `Painter::mirror`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(&mut self, gfx: &Rc<Gfx>, scale: f32, text: &str, style: TextStyle, rtl: bool, on: Option<Spring>, time: Duration) -> Result<()> {
         let size = self.visual.Size()?;
         let kids = self.visual.Children()?;
         let new = gfx.layer()?;
-        new.paint(size.X / scale, size.Y / scale, scale, |p| p.text(text, p.area(), style))?;
+        new.paint(size.X / scale, size.Y / scale, scale, |p| {
+            p.mirror(rtl);
+            p.text(text, p.area(), style)
+        })?;
         if let Some(old) = self.gone.take() {
             kids.Remove(&old.visual)?;
         }
@@ -344,10 +364,12 @@ impl Lens {
         props.InsertScalar(h!("k"), 0.0)?;
         Ok(Lens { props })
     }
-    /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times.
-    pub fn attach(&self, v: &Visual, reach: f32, max: f32) -> Result<()> {
+    /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times. `down`: the icons stand below each
+    /// other, and `x` is a height.
+    pub fn attach(&self, v: &Visual, reach: f32, max: f32, down: bool) -> Result<()> {
         let c = v.Compositor()?;
-        let near = "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)";
+        let d = if down { 'Y' } else { 'X' };
+        let near = format!("Max(0, 1 - Abs(this.Target.Offset.{d} + this.Target.Size.{d} / 2 - l.x) / r)");
         let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
         e.SetReferenceParameter(h!("l"), &self.props)?;
         e.SetScalarParameter(h!("r"), reach)?;

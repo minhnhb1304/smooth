@@ -1,17 +1,23 @@
 //! Small helpers shared by the other modules.
+use smooth_core::color::{rgb, Contrast};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Globalization::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWindowsDirectoryW};
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::Time::*;
+use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
@@ -116,9 +122,49 @@ pub fn reg_text(root: HKEY, path: &str, name: &str) -> Option<String> {
 pub fn utf16(b: &[u8]) -> String {
     text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>())
 }
+/// Which Windows this is.
 /// Live host backdrop blur requires Windows 11 (build 22000+).
 pub fn win11() -> bool {
-    reg_text(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|s| s.parse::<u32>().ok()).is_some_and(|b| b >= 22000)
+    build() >= 22000
+}
+/// Which Windows this is.
+pub fn build() -> u32 {
+    static BUILD: OnceLock<u32> = OnceLock::new();
+    *BUILD.get_or_init(|| reg_text(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|s| s.parse().ok()).unwrap_or(0))
+}
+/// Whether glass can show the windows behind it. Windows 10 needs a call without documentation for that, see `see_behind`.
+pub fn live_glass() -> bool {
+    win11() || build() >= 19041 && !BLIND.load(Ordering::Relaxed)
+}
+/// Set when that call has failed.
+static BLIND: AtomicBool = AtomicBool::new(false);
+/// Let a new window of Windows 10 show what is behind it. Has to come before anything is drawn there. Says whether it worked.
+pub fn see_behind(h: isize) -> bool {
+    #[repr(C)]
+    struct Accent {
+        state: i32,
+        flags: u32,
+        colour: u32,
+        animation: u32,
+    }
+    #[repr(C)]
+    struct Attribute {
+        which: u32,
+        data: *mut Accent,
+        size: usize,
+    }
+    type Set = unsafe extern "system" fn(HWND, *mut Attribute) -> BOOL;
+    // WCA_ACCENT_POLICY and ACCENT_ENABLE_HOSTBACKDROP.
+    let mut accent = Accent { state: 5, flags: 0, colour: 0, animation: 0 };
+    let mut what = Attribute { which: 19, data: &mut accent, size: size_of::<Accent>() };
+    let ok = !win11()
+        && live_glass()
+        && unsafe {
+            let set = GetModuleHandleW(w!("user32.dll")).ok().and_then(|m| GetProcAddress(m, s!("SetWindowCompositionAttribute")));
+            set.is_some_and(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, Set>(f)(hwnd(h), &mut what).as_bool())
+        };
+    BLIND.store(!ok, Ordering::Relaxed);
+    ok
 }
 pub fn reg_set_text(root: HKEY, path: &str, name: &str, value: &str) -> Result<()> {
     let v: Vec<u16> = value.encode_utf16().chain([0]).collect();
@@ -163,9 +209,29 @@ pub fn thousand_points() -> bool {
     reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sThousand").is_some_and(|d| d == ".")
 }
 
+/// What the region settings of Windows say about something, with the changes the user made to them.
+fn region(what: u32) -> String {
+    let mut b = [0u16; 80];
+    unsafe { GetLocaleInfoEx(PCWSTR::null(), what, Some(&mut b)) };
+    text(&b)
+}
+/// The first of the ten digits Windows writes the numbers of a language with, if that is the one of the region. Arabic has
+/// others in Egypt than in Morocco.
+pub fn zero_digit(language: &str) -> Option<char> {
+    if region(LOCALE_SISO639LANGNAME) != language {
+        return None;
+    }
+    let plain = region(LOCALE_IDIGITSUBSTITUTION) == "1";
+    region(LOCALE_SNATIVEDIGITS).chars().next().map(|c| if plain { '0' } else { c })
+}
+
+/// The day a week begins with where the user is: 0 = Monday … 6 = Sunday.
+pub fn first_day() -> usize {
+    region(LOCALE_IFIRSTDAYOFWEEK).parse().unwrap_or(0)
+}
+
 /// A date the way Windows writes it on its own taskbar, with the changes the user made to that.
 pub fn short_date(d: smooth_core::date::Date) -> String {
-    use windows::Win32::Globalization::{GetDateFormatEx, DATE_SHORTDATE};
     let day = SYSTEMTIME { wYear: d.y as u16, wMonth: d.m as u16, wDay: d.d as u16, ..Default::default() };
     let mut b = [0u16; 128];
     unsafe { GetDateFormatEx(PCWSTR::null(), DATE_SHORTDATE, Some(&day), PCWSTR::null(), Some(&mut b), PCWSTR::null()) };
@@ -186,11 +252,11 @@ pub struct SystemLook {
 }
 /// The language Windows shows itself in, such as `pl-PL`. The region is set on its own there and says nothing about it.
 fn ui_language() -> String {
-    language_name(unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() })
+    language_name(unsafe { GetUserDefaultUILanguage() })
 }
 fn language_name(id: u16) -> String {
     let mut name = [0u16; 85];
-    unsafe { windows::Win32::Globalization::LCIDToLocaleName(id as u32, Some(&mut name), 0) };
+    unsafe { LCIDToLocaleName(id as u32, Some(&mut name), 0) };
     text(&name)
 }
 /// The languages of the keyboards the user can switch between.
@@ -213,6 +279,22 @@ pub fn set_all_dark(dark: bool) {
     unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w!("ImmersiveColorSet").as_ptr() as isize), SMTO_ABORTIFHUNG, 1000, None) };
 }
 
+/// The colours of the contrast theme, while one is on.
+pub fn contrast() -> Option<Contrast> {
+    unsafe {
+        let mut h = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+        SystemParametersInfoW(SPI_GETHIGHCONTRAST, h.cbSize, Some(&mut h as *mut _ as _), Default::default()).ok()?;
+        // Kept as 0x00bbggrr.
+        let c = |i| rgb(GetSysColor(i).swap_bytes() >> 8);
+        h.dwFlags.contains(HCF_HIGHCONTRASTON).then(|| Contrast {
+            window: c(COLOR_WINDOW),
+            text: c(COLOR_WINDOWTEXT),
+            highlight: c(COLOR_HIGHLIGHT),
+            highlight_text: c(COLOR_HIGHLIGHTTEXT),
+            link: c(COLOR_HOTLIGHT),
+        })
+    }
+}
 pub fn system_look() -> SystemLook {
     unsafe {
         let mut anim = BOOL(1);
@@ -375,14 +457,42 @@ fn by_explorer(command: &str) -> bool {
     let program = smooth_core::removal::split(command, |p| Path::new(p).is_file()).0.to_lowercase();
     program.is_empty() || program.rsplit(['\\', '/']).next() == Some("explorer.exe")
 }
-/// The full path of a program the user has installed, if it is in one of the folders for that.
-pub fn on_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).filter(|d| d.is_absolute()).map(|d| d.join(name)).find(|p| p.is_file())
-}
 /// Show a file selected in its folder.
 pub fn reveal(path: &str) {
     run(&explorer(), &format!("/select,\"{path}\""), false);
+}
+
+/// Windows asks before it does this, and says so when it did not work. Blocks, as `recycle` does.
+pub fn empty_recycle_bin() {
+    for_dialogs();
+    unsafe {
+        let _ = SHEmptyRecycleBinW(None, None, 0);
+    }
+}
+/// Move files where they can be brought back from. Windows asks whatever it asks in Explorer, above all before they are
+/// gone for good, as on many a stick or network drive. `false` if they are still there.
+pub fn recycle(files: &[String]) -> bool {
+    if files.is_empty() || !files.iter().all(|f| can_go(f)) {
+        return false;
+    }
+    for_dialogs();
+    // An empty one ends the list.
+    let list: Vec<u16> = files.iter().flat_map(|f| f.encode_utf16().chain([0])).chain([0]).collect();
+    let flags = FOF_ALLOWUNDO | FOF_WANTNUKEWARNING;
+    let mut op = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(list.as_ptr()), fFlags: flags.0 as u16, ..Default::default() };
+    unsafe { SHFileOperationW(&mut op) == 0 && !op.fAnyOperationsAborted.as_bool() }
+}
+/// Not a whole drive, and nothing that would be looked for in the folder we happen to be in.
+fn can_go(file: &str) -> bool {
+    let p = Path::new(file);
+    p.is_absolute() && p.file_name().is_some()
+}
+/// The dialogs of Windows want a thread of the old kind.
+fn for_dialogs() {
+    unsafe {
+        CoUninitialize();
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
 }
 
 /// Bring a window to the front and give it the keyboard.
@@ -430,6 +540,50 @@ pub fn process_path(pid: u32) -> Option<String> {
         r.ok()?;
         Some(String::from_utf16_lossy(&b[..n as usize]))
     }
+}
+/// When a process has begun, if it is still running.
+pub fn started(pid: u32) -> Option<SystemTime> {
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut from, mut to, mut kernel, mut user) = Default::default();
+        let r = GetProcessTimes(p, &mut from, &mut to, &mut kernel, &mut user);
+        // Somebody may still hold on to one that has ended.
+        let mut code = 0;
+        let ended = GetExitCodeProcess(p, &mut code).is_err() || code != STILL_ACTIVE.0 as u32;
+        let _ = CloseHandle(p);
+        r.ok()?;
+        if ended {
+            return None;
+        }
+        let t = (from.dwHighDateTime as u64) << 32 | from.dwLowDateTime as u64;
+        UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(t.checked_sub(EPOCH as u64 * 10_000_000)? * 100))
+    }
+}
+/// A process, the one that started it, and so on. Ends before Explorer, which starts most programs and
+/// has windows of its own.
+pub fn ancestry(pid: u32) -> Vec<u32> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut all = std::collections::HashMap::new();
+    unsafe {
+        if let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let mut more = Process32FirstW(s, &mut e).is_ok();
+            while more {
+                if !text(&e.szExeFile).eq_ignore_ascii_case("explorer.exe") {
+                    all.insert(e.th32ProcessID, e.th32ParentProcessID);
+                }
+                more = Process32NextW(s, &mut e).is_ok();
+            }
+            let _ = CloseHandle(s);
+        }
+    }
+    // Numbers are used again, so this could go in circles: each is taken out.
+    let (mut out, mut at) = (vec![], pid);
+    while let Some(parent) = all.remove(&at) {
+        out.push(at);
+        at = parent;
+    }
+    out
 }
 /// SHA-256 in small hexadecimal letters; empty if Windows cannot say.
 pub fn sha256(b: &[u8]) -> String {
@@ -582,6 +736,11 @@ pub fn give_back() {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn no_whole_drive_goes_to_the_recycle_bin() {
+        assert!([r"C:\a.txt", r"D:\Old things\", r"\\server\share\a.txt"].iter().all(|f| super::can_go(f)));
+        assert!(![r"D:\", "D:", r"\\server\share", r"\\server\share\", "a.txt", r"\a.txt", r"D:\a\..", ""].iter().any(|f| super::can_go(f)));
+    }
+    #[test]
     fn a_file_that_is_too_long_is_not_read() {
         let p = std::env::temp_dir().join(format!("smooth-read-{}", std::process::id()));
         std::fs::write(&p, "12345").unwrap();
@@ -604,8 +763,6 @@ mod tests {
         for f in ["cmd.exe", "taskmgr.exe", "DisplaySwitch.exe", r"WindowsPowerShell\v1.0\powershell.exe"].map(super::system).into_iter().chain([super::explorer()]) {
             assert!(std::path::Path::new(&f).is_absolute() && std::path::Path::new(&f).is_file(), "{f}");
         }
-        assert_eq!(super::on_path("cmd.exe").and_then(|p| p.file_name().map(|n| n.to_os_string())), Some("cmd.exe".into()));
-        assert_eq!(super::on_path("no-such-program.exe"), None);
     }
     #[test]
     fn folders_may_belong_to_another_program() {
