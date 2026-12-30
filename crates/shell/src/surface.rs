@@ -397,6 +397,14 @@ impl Body {
     }
 }
 
+/// How far a mark leans when the focus goes to another app.
+const LEAN: f32 = 5.0;
+/// Which way along the bar it is from one mark to another.
+fn way(edge: Edge, from: Rect, to: Rect) -> Option<f32> {
+    let far = edge.turn(to.center_point()).0 - edge.turn(from.center_point()).0;
+    (far.abs() > 1.0).then(|| far.signum())
+}
+
 /// The point an icon of that size in pixels grows around, seen from its corner.
 fn ground(cx: &Cx, (w, h): (f32, f32)) -> Vector3 {
     let bar = &cx.st.cfg.bar;
@@ -479,6 +487,8 @@ pub struct Page {
     marquee: Option<(Rect, String, Marquee)>,
     verse: Option<(Rect, String, Verse)>,
     sprites: HashMap<String, Live>,
+    /// The mark of the app that was in front.
+    front: Option<String>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
     turned: bool,
@@ -515,6 +525,7 @@ impl Page {
             marquee: None,
             verse: None,
             sprites: HashMap::new(),
+            front: None,
             gone: vec![],
             turned: false,
             held: None,
@@ -759,6 +770,11 @@ impl Page {
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
         let mut old = std::mem::take(&mut self.sprites);
+        let front = std::mem::replace(&mut self.front, self.out.front.clone());
+        let pass = front.zip(self.front.clone()).and_then(|(from, to)| {
+            let way = way(edge, old.get(&from)?.sprite.r, list.iter().find(|s| s.key == to)?.r)?;
+            Some((way, [from, to]))
+        });
         for s in &list {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
@@ -774,7 +790,7 @@ impl Page {
                     }
                     let d = live.dot.as_ref().unwrap();
                     if live.sprite.draw != s.draw {
-                        d.color(cx.gfx, *col)?;
+                        d.tint(*col, cx.motion.content_in())?;
                     }
                     d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
                     let icon = s.key.split_once(':').filter(|_| s.magnify).and_then(|(_, of)| self.sprites.get(of));
@@ -831,6 +847,12 @@ impl Page {
             live.wear(cx, s)?;
             live.sprite = s.clone();
             self.sprites.insert(s.key.clone(), live);
+        }
+        // The mark that gives the focus away and the one that gets it lean the way it goes.
+        if let Some((way, both)) = pass {
+            for d in both.iter().filter_map(|key| self.sprites.get(key)?.dot.as_ref()) {
+                d.lean(way * LEAN * k, edge.upright(), cx.motion.swing())?;
+            }
         }
         let out = cx.motion.popover();
         for (_, l) in old {
@@ -1348,6 +1370,30 @@ mod tests {
         assert!(!hover_neighbors(a, c));
         assert!(!hover_neighbors(a, b.offset(0.0, 2.0)));
         assert!(!hover_neighbors(a, rect(b.x, b.y, a.w + 2.0, b.h)));
+    }
+    #[test]
+    fn marks_lean_the_way_the_focus_goes() {
+        let (dot, line) = (rect(19.0, 34.0, 4.0, 3.4), rect(55.0, 34.0, 16.0, 3.4));
+        assert_eq!((way(Edge::Bottom, dot, line), way(Edge::Top, line, dot)), (Some(1.0), Some(-1.0)));
+        let turned = |r: Rect| rect(r.y, r.x, r.h, r.w);
+        assert_eq!(way(Edge::Left, turned(dot), turned(line)), Some(1.0));
+        assert_eq!(way(Edge::Bottom, dot, rect(13.0, 34.0, 16.0, 3.4)), None, "one that only got longer");
+    }
+    #[test]
+    fn windows_takes_what_moves_a_mark() -> Result<()> {
+        let easel = crate::ui::tests::Easel::new();
+        let gfx = &easel.gfx;
+        let (icon, col) = (gfx.compositor.CreateContainerVisual()?, Color::parse("#e74856").unwrap());
+        let mark = Frame::new(gfx, (100.0, 40.0), 0.0, col)?;
+        Lens::new(gfx)?.attach(&icon.cast()?, 92.0, 1.4, false)?;
+        Lens::along(&mark.visual.cast()?, &icon.cast()?)?;
+        for time in [Duration::ZERO, Duration::from_millis(150)] {
+            mark.tint(col, time)?;
+        }
+        for (down, on) in [(false, Some(Spring::new(13.0, 0.5))), (true, Some(Spring::new(13.0, 1.0))), (true, None)] {
+            mark.lean(-LEAN, down, on)?;
+        }
+        Ok(())
     }
     #[test]
     fn strips_meet_without_sharing_a_pixel() {

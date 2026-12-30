@@ -1,7 +1,7 @@
 //! Small things that move on top of painted content. The compositor runs all of them; once
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
-use crate::glass::{fade, go, put, single, span, ui_color};
+use crate::glass::{fade, go, go_at, put, single, span, ui_color};
 use crate::painter::TextStyle;
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -81,6 +81,19 @@ impl Frame {
         } else {
             self.shape.SetFillBrush(&b)
         }
+    }
+    /// The same for a filled one, but the old colour turns into the new one.
+    pub fn tint(&self, col: Color, time: Duration) -> Result<()> {
+        let b = self.shape.FillBrush()?;
+        let a = b.Compositor()?.CreateColorKeyFrameAnimation()?;
+        a.InsertKeyFrame(1.0, ui_color(col))?;
+        a.SetDuration(span(time.max(Duration::from_millis(1))))?;
+        b.StartAnimation(h!("Color"), &a)
+    }
+    /// Lean over by so much, up or down with `down`, and swing back. Where it stands does not change.
+    pub fn lean(&self, far: f32, down: bool, on: Option<Spring>) -> Result<()> {
+        let Some(s) = on else { return Ok(()) };
+        go_at(&self.shape, if down { h!("Offset.Y") } else { h!("Offset.X") }, None, 0.0, on, Duration::ZERO, Some(s.kick(far)))
     }
     pub fn at(&self) -> Option<Rect> {
         self.at.get().filter(|a| a.1.is_none()).map(|a| a.0)

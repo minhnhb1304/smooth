@@ -1130,6 +1130,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
+                if on {
+                    ui.out.front = Some(format!("dot:{key}"));
+                }
                 ui.out.sprites.push(Sprite { key: format!("dot:{key}"), r: mark(r, size, edge, edge.turn(r.center_point()).0 - w / 2.0, w), draw: Drawn::Dot(col), badge: None, magnify: true });
             }
         });
