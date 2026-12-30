@@ -409,7 +409,7 @@ fn way(edge: Edge, from: Rect, to: Rect) -> Option<f32> {
 fn ground(cx: &Cx, (w, h): (f32, f32)) -> Vector3 {
     let bar = &cx.st.cfg.bar;
     let (x, y) = bar.edge.anchor();
-    let (dx, dy) = bar.edge.inward(-views::bar::ground(bar.icon_size, bar.grows()) * cx.scale);
+    let (dx, dy) = bar.edge.inward(-views::bar::ground(bar.icon_size) * cx.scale);
     Vector3 { X: w * x + dx, Y: h * y + dy, Z: 0.0 }
 }
 
@@ -795,12 +795,13 @@ impl Page {
                     d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
                     let icon = s.key.split_once(':').filter(|_| s.magnify).and_then(|(_, of)| self.sprites.get(of));
                     if let Some((icon, (holder, _))) = icon.and_then(|i| Some((px(i.sprite.r, k), i.pic.as_ref()?))) {
-                        // Both grow around the same point, so the gap between them grows as well.
+                        // It gets longer with its icon and gives way to it.
                         let v: Visual = d.visual.cast()?;
                         let at = ground(cx, (icon.w, icon.h));
                         v.SetCenterPoint(Vector3 { X: icon.x + at.X, Y: icon.y + at.Y, Z: 0.0 })?;
                         if fresh {
-                            Lens::along(&v, &holder.cast()?)?;
+                            let by = edge.inward(-views::bar::sink(cx.st.cfg.bar.icon_size) * k);
+                            Lens::along(&v, &holder.cast()?, by, cx.st.cfg.bar.grows(), edge.upright())?;
                         }
                     }
                 }
@@ -1386,7 +1387,9 @@ mod tests {
         let (icon, col) = (gfx.compositor.CreateContainerVisual()?, Color::parse("#e74856").unwrap());
         let mark = Frame::new(gfx, (100.0, 40.0), 0.0, col)?;
         Lens::new(gfx)?.attach(&icon.cast()?, 92.0, 1.4, false)?;
-        Lens::along(&mark.visual.cast()?, &icon.cast()?)?;
+        for down in [false, true] {
+            Lens::along(&mark.visual.cast()?, &icon.cast()?, (0.0, 2.0), 1.4, down)?;
+        }
         for time in [Duration::ZERO, Duration::from_millis(150)] {
             mark.tint(col, time)?;
         }

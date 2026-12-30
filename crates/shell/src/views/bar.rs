@@ -983,12 +983,13 @@ fn stand(icon: f32) -> (f32, f32) {
     // A small icon stays in the middle, where there is room enough.
     (under, (icon * 0.12).min(free * 0.45).max((H - icon) / 2.0 + 1.0 - MARK - under))
 }
-/// How far below its icon the point is that both it and its mark grow around: the gap grows with them, and the mark comes
-/// nearer to the edge of the island, but not over it.
-pub fn ground(icon: f32, grows: f32) -> f32 {
-    let (under, gap) = stand(icon);
-    let far = gap + MARK;
-    far - ((under - 0.6) / (grows - 1.0).max(0.01)).min(far)
+/// How far below an icon the point is that it grows around: where its mark begins, so the gap grows with it.
+pub fn ground(icon: f32) -> f32 {
+    stand(icon).1
+}
+/// How far a mark goes down under the pointer: nearly to the edge of the island, but not over it.
+pub fn sink(icon: f32) -> f32 {
+    stand(icon).0 - 0.6
 }
 /// Where the icon of an app goes.
 fn place(r: Rect, icon: f32, edge: Edge) -> Rect {
@@ -1916,10 +1917,11 @@ mod tests {
                     let gap = icon.off - dot.far();
                     assert!(gap >= 2.0 && dot.off >= 1.0 && icon.far() <= H - 1.0, "{edge:?} {size}: {gap}");
                     // Under the pointer.
-                    let at = icon.off - ground(size, grows);
+                    let at = icon.off - ground(size);
                     let big = |off: f32| at + (off - at) * grows;
-                    assert!((big(icon.off) - big(dot.far()) - gap * grows).abs() < 0.01);
-                    assert!(big(dot.off) > 0.59 && big(dot.off) < dot.off, "{edge:?} {size} {grows}: it goes to the edge, not over it");
+                    let down = sink(size);
+                    assert!((big(icon.off) - (dot.far() - down) - gap * grows - down).abs() < 0.01);
+                    assert!(down > 0.5 && dot.off - down > 0.59, "{edge:?} {size} {grows}: it goes to the edge, not over it");
                     assert!(big(icon.far()) < H + 20.0, "{edge:?} {size} {grows}: below the name of the app");
                 }
             }

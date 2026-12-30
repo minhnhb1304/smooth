@@ -389,11 +389,20 @@ impl Lens {
         e.SetScalarParameter(h!("m"), max - 1.0)?;
         v.StartAnimation(h!("Scale"), &e)
     }
-    /// Let a visual grow just as much as another one does.
-    pub fn along(v: &Visual, with: &Visual) -> Result<()> {
-        let e = v.Compositor()?.CreateExpressionAnimationWithExpression(h!("o.Scale"))?;
+    /// Let a visual get longer just as much as another one grows, and move by `by` until that one is `max` times as large.
+    /// `down`: along a bar that stands. It must have no offset of its own.
+    pub fn along(v: &Visual, with: &Visual, by: (f32, f32), max: f32, down: bool) -> Result<()> {
+        let c = v.Compositor()?;
+        let long = if down { h!("Vector3(1, o.Scale.Y, 1)") } else { h!("Vector3(o.Scale.X, 1, 1)") };
+        let e = c.CreateExpressionAnimationWithExpression(long)?;
         e.SetReferenceParameter(h!("o"), with)?;
-        v.StartAnimation(h!("Scale"), &e)
+        v.StartAnimation(h!("Scale"), &e)?;
+        let e = c.CreateExpressionAnimationWithExpression(h!("Vector3(x, y, 0) * ((o.Scale.X - 1) / m)"))?;
+        e.SetReferenceParameter(h!("o"), with)?;
+        e.SetScalarParameter(h!("x"), by.0)?;
+        e.SetScalarParameter(h!("y"), by.1)?;
+        e.SetScalarParameter(h!("m"), (max - 1.0).max(0.01))?;
+        v.StartAnimation(h!("Offset"), &e)
     }
     pub fn follow(&self, x: f32) -> Result<()> {
         self.props.InsertScalar(h!("x"), x)
