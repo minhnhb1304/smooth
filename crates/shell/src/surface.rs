@@ -408,8 +408,9 @@ fn way(edge: Edge, from: Rect, to: Rect) -> Option<f32> {
 /// The point an icon of that size in pixels grows around, seen from its corner.
 fn ground(cx: &Cx, (w, h): (f32, f32)) -> Vector3 {
     let bar = &cx.st.cfg.bar;
+    let deep = bar.edge.turn((w, h)).1 / cx.scale;
     let (x, y) = bar.edge.anchor();
-    let (dx, dy) = bar.edge.inward(-views::bar::ground(bar.icon_size) * cx.scale);
+    let (dx, dy) = bar.edge.inward(-views::bar::ground(bar.icon_size, deep) * cx.scale);
     Vector3 { X: w * x + dx, Y: h * y + dy, Z: 0.0 }
 }
 
@@ -825,14 +826,14 @@ impl Page {
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
-                    if fresh {
+                    if fresh || changed {
                         // It stands on the edge of the screen; the mark turns around its middle.
                         let ground = if s.draw.turns() { (0.5, 0.5) } else { edge.anchor() };
                         l.visual.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
                     }
-                    if fresh && s.magnify {
+                    if s.magnify && (fresh || changed) {
                         holder.SetCenterPoint(ground(cx, (r.w, r.h)))?;
-                        if cx.st.cfg.bar.magnify && !cx.motion.reduced {
+                        if fresh && cx.st.cfg.bar.magnify && !cx.motion.reduced {
                             cx.lens.attach(&holder.cast()?, 92.0 * k, cx.st.cfg.bar.grows(), edge.upright())?;
                         }
                     }
